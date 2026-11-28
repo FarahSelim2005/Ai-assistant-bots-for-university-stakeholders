@@ -26,7 +26,7 @@ const slugFrom = (text) => text.toLowerCase().replace(/[^a-z0-9-]/g, "").slice(0
 export default function SignupPage() {
   const [form, setForm] = useState(saved);
   const [password, setPassword] = useState("");
-  const [catalog, setCatalog] = useState({ plans: [], templates: [] });
+  const [catalog, setCatalog] = useState({ plans: [], templates: [], test_mode: true });
   const [code, setCode] = useState("");
   const [address, setAddress] = useState(null); // {available, problem} for form.slug
   const [status, setStatus] = useState(null);   // the finished sign-up (done or waiting for review)
@@ -46,13 +46,15 @@ export default function SignupPage() {
 
   // Back from the payment page (/signup?id=...): where is the sign-up now?
   useEffect(() => {
-    const id = new URLSearchParams(window.location.search).get("id") || (form.step === 6 ? form.id : null);
+    // Back from the payment page: ?signup=<id> (Paymob adds its own numeric id=), or ?id=<id> (test page)
+    const returned = window.location.search.match(/[?&](?:signup|id)=([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i);
+    const id = returned?.[1] || (form.step === 6 ? form.id : null);
     if (!id) return;
-    const back = new URLSearchParams(window.location.search).has("id");  // just back from the payment page
+    const back = Boolean(returned);  // just back from the payment page
     let tries = 0;
     const check = () => signupStatus(id).then((s) => {
       // The payment's outcome can arrive a few seconds after the browser comes back: wait for it
-      const refused = new URLSearchParams(window.location.search).get("success") === "false";  // Paymob adds success=
+      const refused = /[?&]success=false\b/.test(window.location.search);  // Paymob adds success=
       if (back && s.state === "checkout" && !refused && ++tries < 10) { setNote("Checking your payment..."); setTimeout(check, 2000); return; }
       setNote("");
       if (refused && s.state === "checkout") { set({ id, step: 5, verified: true }); setError("The payment did not go through. Nothing was charged. You can try again."); return; }
@@ -254,7 +256,7 @@ export default function SignupPage() {
             })}
           </div>
           {!catalog.plans.length && !error && <p className="price-note">Loading plans…</p>}
-          <p className="price-note">Prices in Egyptian pounds, per month. Payment is in test mode for now: no card is charged.</p>
+          <p className="price-note">Prices in Egyptian pounds, per month.{catalog.test_mode && " Payment is in test mode for now: no card is charged."}</p>
           {error && <p className="form-error" role="alert">{error}</p>}
         </div></section>
 
@@ -294,7 +296,7 @@ export default function SignupPage() {
   const nav = (
     <nav className="site-nav"><div className="wrap">
       <button type="button" className="logo" onClick={() => go(0)}><span className="logo-mark">UB</span>UniBots</button>
-      <div className="nav-links"><span className="pill warn">test mode · no real payments</span></div>
+      <div className="nav-links">{catalog.test_mode && <span className="pill warn">test mode · no real payments</span>}</div>
     </div></nav>
   );
   if (form.step === 6) {
@@ -443,7 +445,7 @@ export default function SignupPage() {
         </dl>
         <p className="note">{plan.trial_days
           ? `No card needed. After ${plan.trial_days} days the chatbot pauses until you choose a plan. Nothing is deleted.`
-          : "You pay on the secure payment page. The subscription renews monthly and you can cancel any time from the admin page."}</p>
+          : "You pay on the secure payment page. You can change or cancel the plan any time from the admin page."}</p>
       </>
     );
   }

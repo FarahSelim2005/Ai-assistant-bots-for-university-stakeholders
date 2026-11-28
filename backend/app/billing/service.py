@@ -120,7 +120,7 @@ def open_checkout(conn, purpose: str, plan_key: str, *, signup_id=None, tenant_i
         (purpose, signup_id, tenant_id, plan_key, chosen["price_egp"], provider().name)).fetchone()[0]
     if signup_id:  # the payer, and where the browser comes back to after paying
         email = conn.execute("SELECT email FROM signups WHERE id = %s", (signup_id,)).fetchone()[0]
-        return_url = f"{config.site_url(config.SIGNUP_HOST)}/signup?id={signup_id}"
+        return_url = f"{config.site_url(config.SIGNUP_HOST)}/signup?signup={signup_id}"  # not "id": Paymob adds its own
     else:
         row = conn.execute("SELECT email FROM users WHERE tenant_id = %s AND role = 'tenant_admin' ORDER BY created_at LIMIT 1",
                            (tenant_id,)).fetchone()

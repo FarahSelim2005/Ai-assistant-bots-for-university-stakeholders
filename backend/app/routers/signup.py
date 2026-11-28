@@ -120,7 +120,9 @@ def public_plans():
     with get_admin_connection() as conn:
         plans = service.plans(conn, public_only=True)
         templates = conn.execute("SELECT key, name, summary FROM agent_templates ORDER BY position").fetchall()
-    return {"plans": plans, "templates": [{"key": k, "name": n, "summary": s} for k, n, s in templates]}
+    test_mode = config.PAYMENT_PROVIDER == "simulated" or "test" in config.PAYMOB_SECRET_KEY.split("_")  # egy_sk_test_...
+    return {"plans": plans, "templates": [{"key": k, "name": n, "summary": s} for k, n, s in templates],
+            "test_mode": test_mode}
 
 
 @router.get("/address/{slug}")

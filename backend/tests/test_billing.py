@@ -342,9 +342,10 @@ class PaymobBilling(SignupAndBilling):
         self.assertEqual(headers["Authorization"], "Token sk_test")
         self.assertEqual((body["amount"], body["currency"], body["payment_methods"]), (750000, "EGP", [12345]))
         self.assertEqual(body["billing_data"]["email"], f"m.hassan@{self.domain}")
-        self.assertTrue(body["redirection_url"].endswith(f"/signup?id={signup_id}"))
+        self.assertTrue(body["redirection_url"].endswith(f"/signup?signup={signup_id}"))
         self.assertTrue(body["notification_url"].endswith("/api/billing/webhook/paymob"))
         self.assertEqual(first["checkout_url"], "https://accept.paymob.com/unifiedcheckout/?publicKey=pk_test&clientSecret=egy_csk_test_1")
+        self.assertTrue(self.web.get("/signup/plans").json()["test_mode"])  # test keys: the page still says test mode
         checkout = self.last_checkout()
         # A forged callback is refused; a declined card leaves the page open for another try
         self.assertEqual(self.callback(checkout, True, hmac_value="0" * 128).status_code, 400)
