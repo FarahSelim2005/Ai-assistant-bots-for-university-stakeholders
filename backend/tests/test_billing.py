@@ -7,6 +7,8 @@ real provider's calls would use.
 Run from the backend folder:
     python -m unittest discover -s tests -v
 """
+import hashlib
+import hmac
 import re
 import tempfile
 import uuid
@@ -289,3 +291,99 @@ class SignupAndBilling(TestDatabaseCase):
 if __name__ == "__main__":
     import unittest
     unittest.main()
+
+
+class PaymobBilling(SignupAndBilling):
+    """The same sign-up with PAYMENT_PROVIDER = "paymob": Paymob's API is replaced (no network),
+    and its callbacks are signed with a test HMAC secret the way Paymob signs them."""
+
+    def setUp(self):
+        super().setUp()
+        for name, value in {"PAYMENT_PROVIDER": "paymob", "PAYMOB_SECRET_KEY": "sk_test", "PAYMOB_PUBLIC_KEY": "pk_test",
+                            "PAYMOB_HMAC_SECRET": "hmac-test", "PAYMOB_INTEGRATION_ID": "12345"}.items():
+            patch = mock.patch.object(config, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.sent = []
+
+        def fake_post(url, json, timeout, headers):
+            self.sent.append((url, json, headers))
+            return mock.Mock(status_code=201, json=lambda: {"client_secret": f"egy_csk_test_{len(self.sent)}"})
+        patch = mock.patch.object(providers.httpx, "post", fake_post)
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.transaction = 1000
+
+    def callback(self, checkout_id: str, success: bool, pending: bool = False, hmac_value: str | None = None):
+        """Paymob's "transaction processed" callback for this checkout."""
+        self.transaction += 1
+        obj = {"id": self.transaction, "amount_cents": 750000, "created_at": "2026-11-28T20:00:00.000000", "currency": "EGP",
+               "error_occured": not success, "has_parent_transaction": False, "integration_id": 12345,
+               "is_3d_secure": True, "is_auth": False, "is_capture": False, "is_refunded": False,
+               "is_standalone_payment": True, "is_voided": False, "order": {"id": 77, "merchant_order_id": checkout_id},
+               "owner": 5, "pending": pending, "source_data": {"pan": "2346", "sub_type": "MasterCard", "type": "card"},
+               "success": success}
+        signed = "".join(providers.PaymobProvider._text(v) for v in (
+            obj["amount_cents"], obj["created_at"], obj["currency"], obj["error_occured"], obj["has_parent_transaction"],
+            obj["id"], obj["integration_id"], obj["is_3d_secure"], obj["is_auth"], obj["is_capture"], obj["is_refunded"],
+            obj["is_standalone_payment"], obj["is_voided"], 77, obj["owner"], obj["pending"], "2346", "MasterCard", "card",
+            obj["success"]))
+        digest = hmac_value or hmac.new(b"hmac-test", signed.encode(), hashlib.sha512).hexdigest()
+        return self.web.post(f"/billing/webhook/paymob?hmac={digest}", json={"type": "TRANSACTION", "obj": obj})
+
+    def last_checkout(self) -> str:
+        return self.sent[-1][1]["special_reference"]
+
+    def test_paymob_signup_month_end_and_pay_now(self):
+        self.signup_id = signup_id = self.verified("standard")
+        first = self.web.post(f"/signup/{signup_id}/subscribe", json=self.draft("standard")).json()
+        url, body, headers = self.sent[-1]
+        self.assertEqual(url, "https://accept.paymob.com/v1/intention/")
+        self.assertEqual(headers["Authorization"], "Token sk_test")
+        self.assertEqual((body["amount"], body["currency"], body["payment_methods"]), (750000, "EGP", [12345]))
+        self.assertEqual(body["billing_data"]["email"], f"m.hassan@{self.domain}")
+        self.assertTrue(body["redirection_url"].endswith(f"/signup?id={signup_id}"))
+        self.assertTrue(body["notification_url"].endswith("/api/billing/webhook/paymob"))
+        self.assertEqual(first["checkout_url"], "https://accept.paymob.com/unifiedcheckout/?publicKey=pk_test&clientSecret=egy_csk_test_1")
+        checkout = self.last_checkout()
+        # A forged callback is refused; a declined card leaves the page open for another try
+        self.assertEqual(self.callback(checkout, True, hmac_value="0" * 128).status_code, 400)
+        self.assertEqual(self.callback(checkout, False).status_code, 200)
+        self.assertEqual(self.web.get(f"/signup/{signup_id}").json()["state"], "checkout")
+        self.assertEqual(self.callback(checkout, True, pending=True).status_code, 200)  # not final yet
+        self.assertEqual(self.web.get(f"/signup/{signup_id}").json()["state"], "checkout")
+        paid = self.callback(checkout, True)
+        self.assertEqual(paid.status_code, 200)
+        self.assertEqual(self.web.post(f"/billing/webhook/paymob?hmac=x", content=b"not json").status_code, 400)
+        self.assertEqual(self.web.get(f"/signup/{signup_id}").json()["state"], "done")
+        self.assertEqual(self.subscription(), ("active", "standard", False, False))
+        # The paid month ends: past due with 7 days' grace (still working), then paused
+        self.conn.execute("UPDATE subscriptions SET current_period_end = now() - interval '1 day' WHERE tenant_id = %s",
+                          (self.tenant_id(),))
+        admin = self.admin()
+        self.assertEqual(admin.get("/admin/billing").json()["subscription"]["status"], "past_due")
+        self.assertEqual(self.subscription()[:3], ("past_due", "standard", True))
+        self.assertEqual(self.chat_status(), "works")
+        self.conn.execute("UPDATE subscriptions SET grace_ends_at = now() - interval '1 second' WHERE tenant_id = %s",
+                          (self.tenant_id(),))
+        self.assertEqual(admin.get("/admin/billing").json()["subscription"]["status"], "paused")
+        self.assertEqual(self.chat_status(), "paused")
+        # Pay now on Paymob: active for another month, back on the university's admin page
+        self.assertTrue(admin.post("/admin/billing/checkout", json={"plan": "standard"}).json()["url"].startswith(
+            "https://accept.paymob.com/unifiedcheckout/"))
+        self.assertTrue(self.sent[-1][1]["redirection_url"].endswith("/admin?billing=1"))
+        self.callback(self.last_checkout(), True)
+        self.assertEqual(self.subscription()[:3], ("active", "standard", False))
+        self.assertEqual(self.chat_status(), "works")
+
+    def test_paymob_down(self):
+        self.signup_id = signup_id = self.verified("standard")
+        with mock.patch.object(providers.httpx, "post", side_effect=providers.httpx.ConnectError("down")):
+            refused = self.web.post(f"/signup/{signup_id}/subscribe", json=self.draft("standard"))
+        self.assertEqual(refused.status_code, 502)
+        self.assertIn("could not be opened", refused.json()["detail"])
+
+
+# PaymobBilling reuses the helpers of SignupAndBilling, not its tests (those use the simulated provider)
+for _name in [n for n in vars(SignupAndBilling) if n.startswith("test_")]:
+    setattr(PaymobBilling, _name, None)

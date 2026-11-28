@@ -19,6 +19,8 @@ billing_events once (its id is unique), so a repeated webhook call changes nothi
 import logging
 import uuid
 
+import httpx
+
 from fastapi import HTTPException
 from psycopg.types.json import Jsonb
 
@@ -30,13 +32,17 @@ from app.db import get_admin_connection
 log = logging.getLogger("uvicorn.error")
 
 # The status with the dates applied (s = the subscriptions row)
-EFFECTIVE_STATUS = """CASE
+GRACE = f"interval '{config.GRACE_DAYS} days'"
+# A provider that renews nothing by itself (Paymob): when the paid month ends, the
+# subscription is past due for the grace period, then paused, until "Pay now".
+EFFECTIVE_STATUS = f"""CASE
     WHEN s.status = 'trialing' AND s.trial_ends_at <= now() THEN 'paused'
     WHEN s.status IN ('active', 'past_due') AND s.cancel_at_period_end AND s.current_period_end <= now() THEN 'canceled'
     WHEN s.status = 'past_due' AND s.grace_ends_at <= now() THEN 'paused'
+    WHEN s.status = 'active' AND s.provider = 'paymob' AND s.current_period_end + {GRACE} <= now() THEN 'paused'
+    WHEN s.status = 'active' AND s.provider = 'paymob' AND s.current_period_end <= now() THEN 'past_due'
     ELSE s.status END"""
 CHAT_STOPPED = ("paused", "canceled")
-GRACE = f"interval '{config.GRACE_DAYS} days'"
 
 
 def provider() -> providers.PaymentProvider:
@@ -75,7 +81,9 @@ def settle(conn, tenant_id: uuid.UUID | None = None) -> None:
     """Store the effective status of one subscription (or all), with an event for the history
     when a subscription is paused or ends."""
     rows = conn.execute(f"""
-        UPDATE subscriptions s SET status = {EFFECTIVE_STATUS}, updated_at = now()
+        UPDATE subscriptions s SET status = {EFFECTIVE_STATUS}, updated_at = now(),
+               grace_ends_at = CASE WHEN ({EFFECTIVE_STATUS}) = 'past_due' AND s.grace_ends_at IS NULL
+                                    THEN s.current_period_end + {GRACE} ELSE s.grace_ends_at END
         WHERE s.status <> {EFFECTIVE_STATUS} {'AND s.tenant_id = %s' if tenant_id else ''}
         RETURNING s.tenant_id, s.status, s.plan_key""", (tenant_id,) if tenant_id else ()).fetchall()
     for tenant, status, plan_key in rows:
@@ -110,7 +118,23 @@ def open_checkout(conn, purpose: str, plan_key: str, *, signup_id=None, tenant_i
         "INSERT INTO checkouts (purpose, signup_id, tenant_id, plan_key, amount_egp, provider) "
         "VALUES (%s, %s, %s, %s, %s, %s) RETURNING id",
         (purpose, signup_id, tenant_id, plan_key, chosen["price_egp"], provider().name)).fetchone()[0]
-    return provider().create_checkout(Checkout(checkout_id, plan_key, chosen["name"], chosen["price_egp"], purpose, university))
+    if signup_id:  # the payer, and where the browser comes back to after paying
+        email = conn.execute("SELECT email FROM signups WHERE id = %s", (signup_id,)).fetchone()[0]
+        return_url = f"{config.site_url(config.SIGNUP_HOST)}/signup?id={signup_id}"
+    else:
+        row = conn.execute("SELECT email FROM users WHERE tenant_id = %s AND role = 'tenant_admin' ORDER BY created_at LIMIT 1",
+                           (tenant_id,)).fetchone()
+        email = row[0] if row else ""
+        host = conn.execute("SELECT host FROM tenant_domains WHERE tenant_id = %s ORDER BY is_primary DESC LIMIT 1",
+                            (tenant_id,)).fetchone()[0]
+        return_url = f"{config.site_url(host)}/admin?billing=1"
+    webhook_url = f"{config.site_url(config.SIGNUP_HOST)}/api/billing/webhook/{provider().name}"
+    try:
+        return provider().create_checkout(Checkout(checkout_id, plan_key, chosen["name"], chosen["price_egp"], purpose,
+                                                   university, email, return_url, webhook_url))
+    except (RuntimeError, httpx.HTTPError) as error:
+        log.error("Billing: no payment page from %s: %s", provider().name, error)
+        raise HTTPException(502, "The payment page could not be opened. Please try again in a moment.")
 
 
 def checkout_out(checkout_id: str) -> dict:

@@ -42,7 +42,9 @@ async def webhook(provider_name: str, request: Request):
     if provider_name not in providers.PROVIDERS:
         raise HTTPException(404, "Unknown payment provider.")
     try:
-        event = await run_in_threadpool(service.receive_webhook, provider_name, await request.body(), request.headers)
+        headers = dict(request.headers)
+        headers[providers.PaymobProvider.QUERY_HMAC] = request.query_params.get("hmac", "")  # Paymob signs in the address
+        event = await run_in_threadpool(service.receive_webhook, provider_name, await request.body(), headers)
     except providers.InvalidWebhook as error:
         log.warning("Billing: refused a %s webhook call: %s", provider_name, error)
         raise HTTPException(400, "Invalid webhook call.")

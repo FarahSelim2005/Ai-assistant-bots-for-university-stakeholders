@@ -131,9 +131,15 @@ SMTP_USER = os.getenv("SMTP_USER", "")
 SMTP_PASSWORD = os.getenv("SMTP_PASSWORD", "")
 SMTP_FROM = os.getenv("SMTP_FROM", "") or SMTP_USER
 
-# Sign-up and billing (app/billing/). Payments go through PAYMENT_PROVIDER; only "simulated"
-# exists for now (a test-mode checkout page of our own, no real payment, no keys).
-PAYMENT_PROVIDER = "simulated"
+# Sign-up and billing (app/billing/). Payments go through PAYMENT_PROVIDER: "simulated" (a
+# test-mode checkout page of our own, no real payment, no keys) or "paymob" (Paymob's checkout;
+# test or live depends on the keys, from the Paymob dashboard: Settings > Account Info).
+PAYMENT_PROVIDER = os.getenv("PAYMENT_PROVIDER", "") or "simulated"
+PAYMOB_BASE_URL = os.getenv("PAYMOB_BASE_URL", "") or "https://accept.paymob.com"
+PAYMOB_SECRET_KEY = os.getenv("PAYMOB_SECRET_KEY", "")
+PAYMOB_PUBLIC_KEY = os.getenv("PAYMOB_PUBLIC_KEY", "")
+PAYMOB_HMAC_SECRET = os.getenv("PAYMOB_HMAC_SECRET", "")
+PAYMOB_INTEGRATION_ID = os.getenv("PAYMOB_INTEGRATION_ID", "")  # the card payment integration
 SIGNUP_CODE_MINUTES = 10      # an email code works this long
 SIGNUP_CODE_TRIES = 5         # wrong tries per code
 SIGNUP_CODES_PER_SIGNUP = 5   # codes one sign-up may ask for

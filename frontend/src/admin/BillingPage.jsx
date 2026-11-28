@@ -48,11 +48,14 @@ export default function BillingPage({ call, returned }) {
   }
 
   const stopped = ["paused", "canceled"].includes(sub.status);
+  const manual = sub.provider === "paymob";  // Paymob renews nothing: each month is paid with "Pay now"
   const state = {
     trialing: [`Free trial until ${day(sub.trial_ends_at)}.`, "Choose a plan before then to keep the chat running. Nothing is deleted when a trial ends."],
-    active: [sub.cancel_at_period_end ? `Cancelled: it ends on ${day(sub.current_period_end)}.` : `Active. Renews on ${day(sub.current_period_end)}.`,
+    active: [sub.cancel_at_period_end ? `Cancelled: it ends on ${day(sub.current_period_end)}.`
+      : manual ? `Active. Paid until ${day(sub.current_period_end)}.` : `Active. Renews on ${day(sub.current_period_end)}.`,
       sub.cancel_at_period_end ? "The chat keeps working until then." : `${egp(sub.price_egp)} a month.`],
-    past_due: [`The last payment failed. The chat keeps working until ${day(sub.grace_ends_at)}.`, "Pay now to keep it running."],
+    past_due: [manual ? `Your paid month has ended. The chat keeps working until ${day(sub.grace_ends_at)}.`
+      : `The last payment failed. The chat keeps working until ${day(sub.grace_ends_at)}.`, "Pay now to keep it running."],
     paused: ["The chat is paused.", "Students and staff see a \"paused\" message. Your assistants and documents are kept. Choose a plan or pay to start it again."],
     canceled: ["The subscription has ended.", "The chat is paused; nothing is deleted. Choose a plan to start again."],
   }[sub.status];

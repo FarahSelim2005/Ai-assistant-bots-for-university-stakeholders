@@ -48,12 +48,20 @@ export default function SignupPage() {
   useEffect(() => {
     const id = new URLSearchParams(window.location.search).get("id") || (form.step === 6 ? form.id : null);
     if (!id) return;
-    signupStatus(id).then((s) => {
+    const back = new URLSearchParams(window.location.search).has("id");  // just back from the payment page
+    let tries = 0;
+    const check = () => signupStatus(id).then((s) => {
+      // The payment's outcome can arrive a few seconds after the browser comes back: wait for it
+      const refused = new URLSearchParams(window.location.search).get("success") === "false";  // Paymob adds success=
+      if (back && s.state === "checkout" && !refused && ++tries < 10) { setNote("Checking your payment..."); setTimeout(check, 2000); return; }
+      setNote("");
+      if (refused && s.state === "checkout") { set({ id, step: 5, verified: true }); setError("The payment did not go through. Nothing was charged. You can try again."); return; }
       if (s.state === "done" || s.state === "review") { setStatus(s); set({ id, step: 6 }); }
       else if (s.state === "payment_failed") { set({ id, step: 5, verified: true }); setError("The payment did not go through. Nothing was charged. You can try again."); }
       else if (s.state === "checkout") set({ id, step: 5, verified: true });
       else if (s.state === "error") { set({ id, step: 5 }); setError(s.error || "Your payment was received but the university could not be made. Please contact us."); }
     }).catch((e) => setError(e.message));
+    check();
   }, []);
 
   // Is the address free? (checked shortly after typing stops)
