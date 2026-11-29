@@ -33,6 +33,7 @@ export default function SignupPage() {
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
+  const [picking, setPicking] = useState(false);  // the plan list in the side card is open
   const firstNew = useRef(null);
   const set = (changes) => setForm((f) => ({ ...f, ...changes }));
   const plan = catalog.plans.find((p) => p.key === form.plan) || catalog.plans[0];
@@ -483,7 +484,19 @@ export default function SignupPage() {
               <span className="label">Your plan</span>
               <div className="plan-line"><b>{plan.name}</b><span>{plan.price_egp ? `${egp(plan.price_egp)} / mo` : "Free"}</span></div>
               <ul className="checks">{planFeatures(plan).slice(0, 3).map((f) => <li key={f}><Check />{f}</li>)}</ul>
-              <button type="button" className="link" onClick={() => { go(0); setTimeout(() => document.getElementById("pricing")?.scrollIntoView(), 50); }}>Change plan</button>
+              {picking ? (
+                <div className="plan-options">
+                  {catalog.plans.map((p) => (
+                    <button key={p.key} type="button" className={p.key === form.plan ? "on" : ""}
+                            onClick={() => { set({ plan: p.key }); setPicking(false); setError(""); }}>
+                      <b>{p.name}</b><span>{p.price_egp ? `${egp(p.price_egp)} / mo` : "Free"}</span>
+                    </button>
+                  ))}
+                </div>
+              ) : (
+                // Changes the plan right here: the steps already filled in stay as they are
+                <button type="button" className="link" onClick={() => setPicking(true)}>Change plan</button>
+              )}
             </div>
           )}
           <div className="side-card">
