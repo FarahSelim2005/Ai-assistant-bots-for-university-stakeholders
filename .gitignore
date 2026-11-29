@@ -222,3 +222,10 @@ __marimo__/
 # Uploaded and edited documents (document editor), deleted after an hour
 backend/data/edits/
 backend/data/tenants/
+
+# Operating system files
+.DS_Store
+Thumbs.db
+
+# Frontend packages (npm install) and build output (dist/ is covered above)
+node_modules/
