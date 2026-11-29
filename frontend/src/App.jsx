@@ -23,6 +23,7 @@ export default function App({ initialAgent }) {
   // Each message: { role, content, attachments?, sources?, locations?, places?, redirect?, messageId?, rating? }
   const [messages, setMessages] = useState([]);
   const [input, setInput] = useState("");
+  const [sideOpen, setSideOpen] = useState(false); // phones: the assistants list under the top bar
   // Files chosen for the next message, each { filename, dataUrl, isImage }
   const [attachments, setAttachments] = useState([]);
   const [menuOpen, setMenuOpen] = useState(false); // the "+" menu (upload files, analyze my CV)
@@ -254,6 +255,7 @@ export default function App({ initialAgent }) {
   // Another assistant from the sidebar (or "New chat" with the same one): a new conversation.
   async function switchTo(agentId) {
     if (loading) return;
+    setSideOpen(false);
     stopEditing(true);
     setMessages([]);
     setAttachments([]);
@@ -268,12 +270,16 @@ export default function App({ initialAgent }) {
   const visible = assistantsFor(userType);
   return (
     <div className="tapp">
-      <aside className="tside">
+      {/* On phones only the logo row shows; "Assistants" opens the rest (the list, who is chatting) */}
+      <aside className={sideOpen ? "tside open" : "tside"}>
         <div className="tbrand">
           {university.logo_url
             ? <span className="tlogo image"><img src={university.logo_url} alt="" /></span>
             : <span className="tlogo">{initials()}</span>}
           <div><b>{university.name}</b><small>AI Assistants</small></div>
+          <button type="button" className="tmenu" aria-expanded={sideOpen} onClick={() => setSideOpen(!sideOpen)}>
+            {sideOpen ? "Close" : "Assistants"}
+          </button>
         </div>
         <div className="tstripe" />
         <span className="lbl">{visible.length} assistant{visible.length === 1 ? "" : "s"} for {audienceTitle(userType)}</span>
