@@ -489,7 +489,7 @@ are never deleted. A university always keeps at least one active admin.
 cards (GIU: Student, Staff). Each assistant is for some of them; changing an assistant's
 audiences also changes who may read its documents.
 
-Logins last 8 hours (`ADMIN_TOKEN_HOURS`, kept in memory: a restart logs everyone out), only
+Logins last 8 hours (`ADMIN_TOKEN_HOURS`, kept in the database, so a restart logs no one out), only
 work on their own university's address, and a wrong password waits 1 second. `ADMIN_PASSWORD`
 is no longer used. File names are cleaned (no folders, only `.md` / `.txt`), and document ids
 cannot point outside the assistant's folder.

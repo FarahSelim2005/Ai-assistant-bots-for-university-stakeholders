@@ -6,9 +6,10 @@ University users log in on their university's host (the tenant of the request); 
 owners have no university and are read with the owner connection, never by the app's role.
 
 Passwords are stored as scrypt hashes (Python's standard library). A login gives a random
-token for the "Authorization: Bearer <token>" header; tokens live in memory for
-ADMIN_TOKEN_HOURS (a restart logs everyone out) and only work for the university (or the
-console) they were issued for.
+token for the "Authorization: Bearer <token>" header. Logins are kept in the database
+(sessions, migration 012; only the token's SHA-256 hash is stored) for ADMIN_TOKEN_HOURS, so
+a restart or an update does not log anyone out, and a token only works for the university
+(or the console) it was issued for.
 """
 import hashlib
 import hmac
@@ -35,9 +36,12 @@ class Session:
     role: str
     tenant_id: uuid.UUID | None  # None: a platform owner
     expiry: float
+    token_hash: str = ""  # which login this is (to log out a user's other logins)
 
 
-_sessions: dict[str, Session] = {}
+def token_hash(token: str) -> str:
+    """What the database keeps of a token or ticket: its SHA-256 hash, never the token."""
+    return hashlib.sha256(token.encode()).hexdigest()
 
 
 # ---------------------------------------------------------------- passwords
@@ -93,37 +97,51 @@ def log_in(email: str, password: str, console: bool = False) -> tuple[str, Sessi
     return new_session(user_id, email, name, role, tenant_id)
 
 
+def store_session(token: str, session: Session) -> Session:
+    """Keep a login in the database (also used by the tests to log a user in directly)."""
+    with get_admin_connection() as conn:
+        conn.execute(
+            "INSERT INTO sessions (token_hash, user_id, email, name, role, tenant_id, expires_at) "
+            "VALUES (%s, %s, %s, %s, %s, %s, to_timestamp(%s)) ON CONFLICT (token_hash) DO UPDATE SET "
+            "user_id = EXCLUDED.user_id, email = EXCLUDED.email, name = EXCLUDED.name, role = EXCLUDED.role, "
+            "tenant_id = EXCLUDED.tenant_id, expires_at = EXCLUDED.expires_at",
+            (token_hash(token), session.user_id, session.email, session.name, session.role, session.tenant_id,
+             session.expiry))
+    return Session(*[getattr(session, f) for f in ("user_id", "email", "name", "role", "tenant_id", "expiry")],
+                   token_hash(token))
+
+
 def new_session(user_id, email: str, name: str, role: str, tenant_id) -> tuple[str, Session]:
-    now = time.time()
-    for token, session in list(_sessions.items()):  # forget expired sessions
-        if session.expiry < now:
-            del _sessions[token]
+    with get_admin_connection() as conn:  # forget expired logins and tickets
+        conn.execute("DELETE FROM sessions WHERE expires_at < now()")
+        conn.execute("DELETE FROM login_tickets WHERE expires_at < now()")
     token = secrets.token_urlsafe(32)
-    _sessions[token] = Session(user_id, email, name, role, tenant_id, now + config.ADMIN_TOKEN_HOURS * 3600)
-    return token, _sessions[token]
+    session = Session(user_id, email, name, role, tenant_id, time.time() + config.ADMIN_TOKEN_HOURS * 3600)
+    return token, store_session(token, session)
 
 
 # One-time login links: after the public sign-up, the new admin is logged in on the new
 # university's address (another site, so the sign-up page cannot hand over a session). A
 # ticket works once, for TICKET_SECONDS, and only on its own university's host.
 TICKET_SECONDS = 600
-_tickets: dict[str, tuple[uuid.UUID, uuid.UUID, float]] = {}  # ticket -> (user id, tenant id, expiry)
 
 
 def issue_ticket(user_id: uuid.UUID, tenant_id: uuid.UUID) -> str:
-    now = time.time()
-    for ticket, (_, _, expiry) in list(_tickets.items()):
-        if expiry < now:
-            del _tickets[ticket]
     ticket = secrets.token_urlsafe(32)
-    _tickets[ticket] = (user_id, tenant_id, now + TICKET_SECONDS)
+    with get_admin_connection() as conn:
+        conn.execute("DELETE FROM login_tickets WHERE expires_at < now()")
+        conn.execute("INSERT INTO login_tickets (ticket_hash, user_id, tenant_id, expires_at) "
+                     "VALUES (%s, %s, %s, now() + %s * interval '1 second')",
+                     (token_hash(ticket), user_id, tenant_id, TICKET_SECONDS))
     return ticket
 
 
 def redeem_ticket(ticket: str) -> tuple[str, Session] | None:
     """A session for a valid ticket of this request's university (the ticket is used up)."""
-    found = _tickets.pop(ticket, None)
-    if found is None or found[2] < time.time() or found[1] != tenants.current_id():
+    with get_admin_connection() as conn:
+        found = conn.execute("DELETE FROM login_tickets WHERE ticket_hash = %s "
+                             "RETURNING user_id, tenant_id, expires_at > now()", (token_hash(ticket),)).fetchone()
+    if found is None or not found[2] or found[1] != tenants.current_id():
         return None
     with get_connection(found[1]) as conn:
         row = conn.execute(f"SELECT {USER_COLUMNS} FROM users WHERE id = %s AND tenant_id = %s",
@@ -135,12 +153,31 @@ def redeem_ticket(ticket: str) -> tuple[str, Session] | None:
 
 
 def log_out(token: str) -> None:
-    _sessions.pop(token, None)
+    with get_admin_connection() as conn:
+        conn.execute("DELETE FROM sessions WHERE token_hash = %s", (token_hash(token),))
+
+
+def log_out_user(user_id, keep: Session | None = None) -> None:
+    """End every login of this user, except `keep` (the admin making the change)."""
+    with get_admin_connection() as conn:
+        conn.execute("DELETE FROM sessions WHERE user_id = %s AND token_hash <> %s",
+                     (user_id, keep.token_hash if keep else ""))
+
+
+def log_out_university(tenant_id) -> None:
+    """End every login of this university's users (it was deleted)."""
+    with get_admin_connection() as conn:
+        conn.execute("DELETE FROM sessions WHERE tenant_id = %s", (tenant_id,))
 
 
 def session_of(authorization: str) -> Session | None:
-    session = _sessions.get(authorization.removeprefix("Bearer ").strip())
-    return session if session and session.expiry > time.time() else None
+    token = authorization.removeprefix("Bearer ").strip()
+    if not token:
+        return None
+    with get_admin_connection() as conn:
+        row = conn.execute("SELECT user_id, email, name, role, tenant_id, extract(epoch FROM expires_at) "
+                           "FROM sessions WHERE token_hash = %s AND expires_at > now()", (token_hash(token),)).fetchone()
+    return Session(*row[:5], float(row[5]), token_hash(token)) if row else None
 
 
 # ---------------------------------------------------------------- route dependencies

@@ -279,9 +279,7 @@ def delete_university(tenant_id: str, body: DeleteIn, session: Session = Depends
         shutil.rmtree(folder)  # only data/tenants/<slug>/, never data/raw/
     tenants._by_host.clear()
     agents._cache.pop(tenant_id, None)
-    for token, other in list(auth._sessions.items()):  # its users are logged out
-        if str(other.tenant_id) == str(tenant_id):
-            auth._sessions.pop(token, None)
+    auth.log_out_university(tenant_id)  # its users are logged out
     log.warning("Console: %s DELETED university %s (%s); backup %s; rows %s", session.email, name, slug, saved.name, removed)
     return {"ok": True, "backup": str(saved), "removed": removed}
 

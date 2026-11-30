@@ -19,6 +19,7 @@ from app import auth, config, tenants
 from app.main import app
 from app.routers import admin
 from tests import giu_agents
+from tests.memory_sessions import MemorySessions
 
 # Every request is GIU's (the TestClient's host "testserver" is in no tenant_domains table).
 GIU = giu_agents.GIU
@@ -42,18 +43,19 @@ class AdminRoutes(unittest.TestCase):
             mock.patch.object(admin, "delete_chunks", lambda agent, name: self.deleted.append((agent, name))),
             mock.patch.object(admin.time, "sleep", lambda seconds: None),  # no 1 s wait for wrong passwords
         ]
+        self.sessions = MemorySessions()  # logins without a database
+        self.patches += self.sessions.patches()
         for p in self.patches:
             p.start()
         giu_agents.activate(self)
-        auth._sessions.clear()
         self.client = TestClient(app)
         self.auth = self.login("tenant_admin")
 
     def login(self, role: str, tenant_id=None, expiry: float | None = None) -> dict:
         """A session as auth.log_in makes it (the users table is tested in test_tenants.py)."""
-        token = f"token-{role}-{len(auth._sessions)}"
-        auth._sessions[token] = auth.Session(uuid.uuid4(), f"{role}@giu.example", "", role, tenant_id or GIU.id,
-                                             expiry or time.time() + 3600)
+        token = f"token-{role}-{len(self.sessions.by_token)}"
+        self.sessions.add(token, auth.Session(uuid.uuid4(), f"{role}@giu.example", "", role, tenant_id or GIU.id,
+                                              expiry or time.time() + 3600))
         return {"Authorization": f"Bearer {token}"}
 
     def tearDown(self):

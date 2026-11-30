@@ -10,6 +10,7 @@ Run from the backend folder:
     python -m unittest discover -s tests -v
 """
 import base64
+import time
 import unittest
 import uuid
 from pathlib import Path
@@ -27,6 +28,7 @@ from app.llm import client
 from app.agents import directory
 from app.agents.templates import GIU_AGENT_IDS, GIU_AGENTS, TEMPLATES
 from tests import giu_agents
+from tests.memory_sessions import MemorySessions
 from app.main import app
 from app.rag import retriever
 from app.routers import admin, campus, chat, console, documents, feedback, session
@@ -157,12 +159,16 @@ class Cors(unittest.TestCase):
 
 class AdminLogins(unittest.TestCase):
     def test_a_login_works_only_for_its_own_tenant(self):
+        sessions = MemorySessions()
+        patches = sessions.patches()
+        for p in patches:
+            p.start()
+            self.addCleanup(p.stop)
         with mock.patch.object(tenants, "by_host", HOSTS.get), giu_agents.active():  # GIU's assistants
-            auth._sessions["giu-token"] = auth.Session(uuid.uuid4(), "a@giu.example", "", "tenant_admin", GIU.id, 1e12)
+            sessions.add("giu-token", auth.Session(uuid.uuid4(), "a@giu.example", "", "tenant_admin", GIU.id, 1e12))
             login = {"Authorization": "Bearer giu-token"}
             self.assertEqual(client_for("giu.localhost:8000").get("/admin/documents", headers=login).status_code, 200)
             self.assertEqual(client_for("demo.localhost:8000").get("/admin/documents", headers=login).status_code, 401)
-            auth._sessions.pop("giu-token")
 
 
 class Connections(unittest.TestCase):
@@ -226,6 +232,11 @@ class TestDatabaseCase(unittest.TestCase):
         self.conn = db.get_admin_connection(dbname=test_database())
         self.addCleanup(self.conn.close)
         self.addCleanup(self.conn.rollback)
+        # Logins (sessions, login tickets) go to the test database, never to DB_NAME
+        patch = mock.patch.object(auth, "get_admin_connection",
+                                  lambda *args, **kwargs: db.get_admin_connection(dbname=test_database()))
+        patch.start()
+        self.addCleanup(patch.stop)
         suffix = uuid.uuid4().hex[:8]
         self.a = self.add_tenant(f"test-a-{suffix}")
         self.b = self.add_tenant(f"test-b-{suffix}")
@@ -283,8 +294,8 @@ class TestDatabaseCase(unittest.TestCase):
         client = client_for(f"{tenant.slug}.test:8000")
         if role:
             token = f"test-{tenant.slug}-{role}"
-            auth._sessions[token] = auth.Session(uuid.uuid4(), f"{role}@test.example", "", role, tenant.id, 1e12)
-            self.addCleanup(auth._sessions.pop, token, None)
+            auth.store_session(token, auth.Session(uuid.uuid4(), f"{role}@test.example", "", role, tenant.id, 1e12))
+            self.addCleanup(auth.log_out, token)
             client.headers["Authorization"] = f"Bearer {token}"
         return client
 
@@ -873,8 +884,8 @@ class AdminAnalytics(TestDatabaseCase):
         user_id = self.insert("INSERT INTO users (tenant_id, email, role, password_hash) VALUES (%s, %s, 'editor', %s) RETURNING id",
                               (self.a.id, f"ed@{self.a.slug}.example", auth.hash_password("old password 123")))
         token = "editor-own-password"
-        auth._sessions[token] = auth.Session(user_id, f"ed@{self.a.slug}.example", "", "editor", self.a.id, 1e12)
-        self.addCleanup(auth._sessions.pop, token, None)
+        auth.store_session(token, auth.Session(user_id, f"ed@{self.a.slug}.example", "", "editor", self.a.id, 1e12))
+        self.addCleanup(auth.log_out, token)
         editor = self.client(self.a)
         editor.headers["Authorization"] = f"Bearer {token}"
         self.assertEqual(editor.post("/admin/me/password", json={"current_password": "wrong", "new_password": "new password 456"}).status_code, 400)
@@ -940,3 +951,55 @@ class CrossTenantAdmin(TestDatabaseCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DatabaseLogins(TestDatabaseCase):
+    """Logins are kept in the sessions table (migration 012), so a restart logs no one out."""
+
+    def session_rows(self, user_id):
+        with db.get_admin_connection(dbname=test_database()) as conn:
+            return conn.execute("SELECT token_hash FROM sessions WHERE user_id = %s", (user_id,)).fetchall()
+
+    def test_a_login_is_kept_in_the_database_as_a_hash(self):
+        user_id = uuid.uuid4()
+        token, session = auth.new_session(user_id, "a@test.example", "A", "tenant_admin", self.a.id)
+        self.addCleanup(auth.log_out_user, user_id)
+        self.assertEqual(self.session_rows(user_id), [(auth.token_hash(token),)])  # never the token itself
+        found = auth.session_of(f"Bearer {token}")  # what a new backend process would read
+        self.assertEqual((found.user_id, found.role, found.tenant_id), (user_id, "tenant_admin", self.a.id))
+        self.assertIsNone(auth.session_of("Bearer wrong-token"))
+        self.assertIsNone(auth.session_of(""))
+        auth.log_out(token)
+        self.assertIsNone(auth.session_of(f"Bearer {token}"))
+
+    def test_an_expired_login_no_longer_works(self):
+        user_id = uuid.uuid4()
+        auth.store_session("old-token", auth.Session(user_id, "a@test.example", "", "editor", self.a.id, time.time() - 1))
+        self.addCleanup(auth.log_out, "old-token")
+        self.assertIsNone(auth.session_of("Bearer old-token"))
+
+    def test_logging_a_user_out_everywhere_keeps_the_admins_own_login(self):
+        user_id = uuid.uuid4()
+        first, mine = auth.new_session(user_id, "a@test.example", "", "tenant_admin", self.a.id)
+        second, _ = auth.new_session(user_id, "a@test.example", "", "tenant_admin", self.a.id)
+        self.addCleanup(auth.log_out_user, user_id)
+        auth.log_out_user(user_id, keep=mine)
+        self.assertIsNotNone(auth.session_of(f"Bearer {first}"))
+        self.assertIsNone(auth.session_of(f"Bearer {second}"))
+        auth.log_out_university(self.a.id)
+        self.assertIsNone(auth.session_of(f"Bearer {first}"))
+
+    def test_a_login_ticket_works_once_and_only_for_its_university(self):
+        self.use_app_code()
+        user_id = self.insert("INSERT INTO users (tenant_id, email, role, password_hash) VALUES (%s, %s, 'tenant_admin', %s) "
+                              "RETURNING id", (self.a.id, f"new@{self.a.slug}.example", auth.hash_password("a password 123")))
+        ticket = auth.issue_ticket(user_id, self.a.id)
+        self.addCleanup(auth.log_out_user, user_id)
+        with mock.patch.object(tenants, "current_id", lambda: self.b.id):
+            self.assertIsNone(auth.redeem_ticket(ticket))  # another university: refused, and used up
+        ticket = auth.issue_ticket(user_id, self.a.id)
+        with mock.patch.object(tenants, "current_id", lambda: self.a.id):
+            token, session = auth.redeem_ticket(ticket)
+            self.assertEqual(session.user_id, user_id)
+            self.assertIsNone(auth.redeem_ticket(ticket))  # only once
+        self.assertIsNotNone(auth.session_of(f"Bearer {token}"))

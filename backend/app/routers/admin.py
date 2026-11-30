@@ -526,9 +526,7 @@ def update_user(user_id: str, body: UserIn, session: Session = Depends(tenant_ad
             conn.execute(f"UPDATE users SET {', '.join(f'{k} = %s' for k in values)} WHERE id = %s AND tenant_id = %s",
                          (*values.values(), user_id, tenant_id))
     if values.get("active") is False or "password_hash" in values:
-        for token, other in list(auth._sessions.items()):  # log that user out everywhere
-            if str(other.user_id) == user_id and other is not session:
-                auth.log_out(token)
+        auth.log_out_user(user_id, keep=session)  # log that user out everywhere else
     return {"ok": True}
 
 
