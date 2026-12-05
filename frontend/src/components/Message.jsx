@@ -43,11 +43,11 @@ export default function Message({ message, onRate, onResend, busy }) {
         )))}
         {editing ? (
           <form className="edit-message" onSubmit={sendEdited}>
-            <textarea value={draft} onChange={(event) => setDraft(event.target.value)} dir="auto" maxLength={1000}
+            <textarea value={draft} onChange={(event) => setDraft(event.target.value)} dir="auto" maxLength={6000}
                       rows={Math.min(6, Math.max(2, Math.ceil(draft.length / 60)))} autoFocus
                       onKeyDown={(event) => {
                         if (event.key === "Enter" && !event.shiftKey) sendEdited(event);
-                        if (event.key === "Escape") setEditing(false);
+                        if (event.key === "Escape") { event.preventDefault(); setEditing(false); }  // not the widget's Escape
                       }} />
             <div className="edit-message-buttons">
               <button type="button" className="secondary" onClick={() => setEditing(false)}>Cancel</button>

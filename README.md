@@ -596,6 +596,32 @@ WARNING:  Email (no SMTP_HOST set, so it is only printed here) to m.hassan@cairo
 **Payment fails** twice (past due, then paused), and pay again from the university's
 **Admin → Billing**.
 
+## Chat button on a university's website
+
+A university can put its chatbot on its own website: a round chat button at the bottom right
+that opens the chat in a small window (full screen on a phone). The end of the sign-up and
+**Admin → Website** give the one line to paste just before `</body>` (in the site's shared footer,
+so it shows on every page), with where to paste it on WordPress, Wix, Squarespace and Webflow:
+
+```html
+<script src="https://<university address>/widget.js" data-name="GIU Assistants" data-color="#c4161c" defer></script>
+```
+
+- `frontend/public/widget.js`: the button. It opens `https://<university address>/?embed=1` in a
+  frame, so the chat runs on the university's own address: the backend finds the university as
+  usual, and the website needs nothing else (no CORS, no keys). It lives in a shadow root, so the
+  website's styles do not change it. `data-position="left"` puts it on the left.
+- In the frame, the chat tells the widget its current name and colour (`postMessage`), and Escape
+  closes the window. Its start screen skips the large introduction (`html.embedded`).
+
+Try it on a plain static website that is not the chat's own (`docs/widget-demo/`, a made-up
+university), with the backend and frontend running:
+
+```bash
+cd docs/widget-demo
+python -m http.server 8080      # then open http://localhost:8080 and click the button
+```
+
 ## Assistants
 
 Each university creates its own assistants, any number and any name. They are rows of the

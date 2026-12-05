@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<!-- A plain static website for trying the UniBots chat button (frontend/public/widget.js) on a
+     site that is not the chat's own. It belongs to a made-up university.
+
+     Try it on your own computer (the backend on :8000 and the frontend on :5173 running):
+       cd docs/widget-demo
+       python -m http.server 8080
+     then open http://localhost:8080. To try another university, change the src of the script at
+     the end of this page to its address, e.g. http://ngu.localhost:5173/widget.js. -->
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Example University</title>
+  <style>
+    body { margin: 0; font-family: Georgia, "Times New Roman", serif; color: #222; background: #fafaf7; }
+    header { background: #23395d; color: #fff; padding: 18px 24px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; }
+    header b { font-size: 22px; letter-spacing: .02em; }
+    nav a { color: #dfe6f1; margin-left: 18px; text-decoration: none; font-family: Arial, sans-serif; font-size: 14px; }
+    .hero { padding: 64px 24px; background: linear-gradient(135deg, #e9eef6, #f7f3ea); }
+    .hero h1 { font-size: 40px; margin: 0 0 12px; max-width: 760px; }
+    .hero p { font-size: 18px; max-width: 640px; line-height: 1.6; }
+    main { padding: 32px 24px; display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 18px; max-width: 1100px; }
+    article { background: #fff; border: 1px solid #e3e1da; border-radius: 8px; padding: 18px; line-height: 1.55; }
+    article h2 { font-size: 19px; margin-top: 0; }
+    footer { padding: 24px; color: #666; font-family: Arial, sans-serif; font-size: 13px; border-top: 1px solid #e3e1da; }
+  </style>
+</head>
+<body>
+  <header>
+    <b>Example University</b>
+    <nav><a href="#">Admissions</a><a href="#">Research</a><a href="#">Campus</a><a href="#">Contact</a></nav>
+  </header>
+  <section class="hero">
+    <h1>Welcome to Example University</h1>
+    <p>A test website for the chat button. It knows nothing about the chatbot: the only change is
+      one line before <code>&lt;/body&gt;</code>. Click the round button at the bottom right.</p>
+  </section>
+  <main>
+    <article><h2>Admissions</h2><p>Applications for the fall semester are open. Ask the chat about deadlines, documents and fees.</p></article>
+    <article><h2>Research labs</h2><p>Find a lab, its supervisor and how to book equipment, or ask the chat where a room is.</p></article>
+    <article><h2>Careers</h2><p>Internships, the career fair and CV reviews: the career assistant can rewrite your CV as PDF and Word.</p></article>
+  </main>
+  <footer>Example University · a made-up website for testing</footer>
+
+  <!-- GIU Assistants chat (UniBots): the code from the admin page's "Website" section -->
+  <script src="http://giu.localhost:5173/widget.js" data-name="GIU Assistants" data-color="#c4161c" defer></script>
+</body>
+</html>

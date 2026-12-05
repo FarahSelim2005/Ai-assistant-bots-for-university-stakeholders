@@ -297,3 +297,13 @@
 .pf .campus-editor .ghost-button { line-height: 1.2; }
 .pf .campus-editor .opts button.ghost { padding: 7px 14px; line-height: 1.2; }
 
+
+/* The website chat button's code and where to paste it (EmbedSnippet.jsx): sign-up, admin */
+.pf .embed { display: grid; gap: 12px; text-align: left; }
+.pf .embed-code { position: relative; background: #111827; color: #e5e7eb; border-radius: 9px; padding: 14px 84px 14px 14px; }
+.pf .embed-code pre { font-variant-ligatures: none; margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--font-mono, ui-monospace, Consolas, monospace); font-size: 12.5px; line-height: 1.6; }
+.pf .embed-code button.embed-copy { position: absolute; top: 10px; right: 10px; padding: 5px 12px; font-size: 12px; background: #fff; color: #111827; border-radius: 6px; }
+.pf .embed-code button.embed-copy:hover { background: #e5e7eb; filter: none; }
+.pf .embed-steps { margin: 0; padding-left: 20px; display: grid; gap: 8px; font-size: 13.5px; line-height: 1.55; }
+.pf .embed-steps ul { margin: 6px 0 0; padding-left: 18px; display: grid; gap: 4px; }
+.pf .embed-steps code { font-family: var(--font-mono, ui-monospace, Consolas, monospace); font-size: 12px; background: var(--sunken, #f1f2f4); padding: 1px 5px; border-radius: 4px; }

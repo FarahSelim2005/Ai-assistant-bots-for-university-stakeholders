@@ -8,6 +8,7 @@ import BrandingTab from "./BrandingTab.jsx";
 import DocumentsTab from "./DocumentsTab.jsx";
 import SignInPage from "./SignInPage.jsx";
 import UsersPage from "./UsersPage.jsx";
+import WebsitePage from "./WebsitePage.jsx";
 import "../platform.css";
 import "./admin.css";
 
@@ -19,6 +20,7 @@ const PAGES = [
   { key: "assistants", title: "Assistants", roles: ["tenant_admin"] },
   { key: "documents", title: "Documents", roles: ["tenant_admin", "editor"] },
   { key: "branding", title: "Branding", roles: ["tenant_admin"] },
+  { key: "website", title: "Website", roles: ["tenant_admin"] },
   { key: "users", title: "Users & audiences", roles: ["tenant_admin"] },
   { key: "analytics", title: "Analytics", roles: ["tenant_admin", "editor"] },
   { key: "billing", title: "Billing", roles: ["tenant_admin"] },
@@ -135,6 +137,7 @@ export default function AdminPage() {
           {current.key === "assistants" && <AssistantsPage call={call} onChanged={refreshCounts} openDocuments={(id) => open("documents", id)} />}
           {current.key === "documents" && <DocumentsTab key={documentsFor} call={call} initialFilter={documentsFor} onChanged={refreshCounts} />}
           {current.key === "branding" && <BrandingTab call={call} />}
+          {current.key === "website" && <WebsitePage />}
           {current.key === "users" && <UsersPage call={call} me={session.user} />}
           {current.key === "analytics" && <AnalyticsPage call={call} />}
           {current.key === "signin" && <SignInPage call={call} me={session.user} />}

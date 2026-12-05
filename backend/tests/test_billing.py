@@ -143,6 +143,7 @@ class SignupAndBilling(TestDatabaseCase):
         self.assertEqual(made.json(), {"done": True, "checkout_url": None})
         status = self.web.get(f"/signup/{signup_id}").json()
         self.assertEqual((status["state"], status["url"]), ("done", f"http://{self.slug}.localhost:5173"))
+        self.assertEqual((status["short_name"], status["colour"]), ("CTU", "#c2410c"))  # for the website chat button's code
         page = client_for(f"{self.slug}.localhost:8000").get("/tenant").json()
         self.assertEqual(([a["name"] for a in page["assistants"]], page["colors"]["primary"]),
                          (["Ask Admissions", "Campus Guide"], "#c2410c"))

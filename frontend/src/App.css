@@ -778,3 +778,9 @@ a.choice-card { text-decoration: none; }
   border-radius: 10px; padding: 0 10px; min-width: 44px; min-height: 44px; box-sizing: border-box;
 }
 .start-logo.text-logo { font-size: 28px; min-height: 80px; padding: 0 20px; }
+
+/* In the chat widget on a university's website (html.embedded, main.jsx): the widget's bar already
+   names the university, so the start screen skips its large introduction */
+.embedded .start-intro { display: none; }
+.embedded .start-choice { padding: 20px; justify-content: flex-start; }
+.embedded .start-logo { width: 180px; height: auto; margin-bottom: 20px; }

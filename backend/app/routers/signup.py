@@ -261,15 +261,17 @@ def status(signup_id: str):
             if checkout:
                 out["state"] = {"open": "checkout", "failed": "payment_failed", "paid": "error"}[checkout[0]]
             return out
-        t_status, host = conn.execute("SELECT t.status, d.host FROM tenants t JOIN tenant_domains d ON d.tenant_id = t.id "
-                                      "AND d.is_primary WHERE t.id = %s", (tenant_id,)).fetchone()
+        t_status, host, short_name, colour = conn.execute(
+            "SELECT t.status, d.host, coalesce(nullif(t.short_name, ''), t.name), t.brand_primary FROM tenants t "
+            "JOIN tenant_domains d ON d.tenant_id = t.id AND d.is_primary WHERE t.id = %s", (tenant_id,)).fetchone()
         user_id = conn.execute("SELECT id FROM users WHERE tenant_id = %s AND email = %s", (tenant_id, email)).fetchone()
         assistants = conn.execute("SELECT count(*) FROM agents WHERE tenant_id = %s AND deleted_at IS NULL",
                                   (tenant_id,)).fetchone()[0]
         recent = conn.execute("SELECT %s > now() - interval '1 day'", (row[10],)).fetchone()[0]
     url = config.site_url(host)
     out.update({"state": "review" if t_status == "review" else "done", "host": host, "url": url,
-                "admin_url": f"{url}/admin", "assistants": assistants})
+                "admin_url": f"{url}/admin", "assistants": assistants,
+                "short_name": short_name, "colour": colour})  # for the website chat button's code
     if t_status == "active" and user_id and recent:
         out["login_url"] = f"{url}/admin#ticket={auth.issue_ticket(user_id[0], tenant_id)}"
     return out

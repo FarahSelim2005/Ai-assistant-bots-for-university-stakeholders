@@ -62,7 +62,7 @@ export default function App({ initialAgent }) {
   useEffect(() => {
     if (!menuOpen) return undefined;
     const closeOutside = (event) => { if (!menuRef.current?.contains(event.target)) setMenuOpen(false); };
-    const closeOnEscape = (event) => { if (event.key === "Escape") setMenuOpen(false); };
+    const closeOnEscape = (event) => { if (event.key === "Escape") { event.preventDefault(); setMenuOpen(false); } };
     document.addEventListener("mousedown", closeOutside);
     document.addEventListener("keydown", closeOnEscape);
     return () => {

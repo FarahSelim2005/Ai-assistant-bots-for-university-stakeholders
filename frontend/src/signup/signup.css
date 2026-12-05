@@ -227,3 +227,8 @@
   .pf .summary div { grid-template-columns: 1fr; gap: 2px; }
   .pf .cta-band { padding: 28px 22px; }
 }
+/* The website chat button's code under "is ready" */
+.pf .done-embed { width: 100%; display: grid; gap: 10px; text-align: left; border-top: 1px solid var(--line); padding-top: 20px; margin-top: 4px; }
+.pf .done-embed h3 { font-size: 18px; margin: 0; }
+.pf .done-embed > p { font-size: 14px; margin: 0; }
+.pf .done-card .embed-steps { padding-left: 20px; }

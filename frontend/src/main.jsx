@@ -15,6 +15,19 @@ import "./App.css";
 // assistant directly, or a "not available" page if this university has no such assistant.
 const root = createRoot(document.getElementById("root"));
 
+// In the chat widget on a university's website (public/widget.js, which opens /?embed=1 in a
+// frame): the widget's button and title follow the university's current colour and name. Only
+// public facts are sent, so any page may receive them.
+function tellTheWidget(university) {
+  document.documentElement.classList.add("embedded");
+  window.parent.postMessage({ type: "unibots:tenant", name: `${university.short_name} Assistants`,
+                              colour: university.colors.primary }, "*");
+  // Escape inside the chat closes the widget, unless the chat used it (the "+" menu, editing a message)
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") setTimeout(() => event.defaultPrevented || window.parent.postMessage({ type: "unibots:close" }, "*"));
+  });
+}
+
 // The platform's own addresses belong to no university: console.<domain> is the platform
 // console, signup.<domain> (or the bare <domain> on a server) the public sign-up and its payment page.
 const host = window.location.hostname;
@@ -29,7 +42,8 @@ if (host === CONSOLE_HOST) {
   window.location.replace(siteUrl(CONSOLE_HOST));  // the console is not on a university's address
 } else if (startPath === "/signup") {
   window.location.replace(siteUrl(SIGNUP_HOST));  // nor is the sign-up
-} else loadTenant().then(() => {
+} else loadTenant().then((university) => {
+  if (window.parent !== window) tellTheWidget(university);
   const agent = new URLSearchParams(window.location.search).get("agent");
   let page = agent && !findAssistant(agent) ? <ComingSoon /> : <App initialAgent={agent} />;
   const path = window.location.pathname.replace(/\/+$/, "");

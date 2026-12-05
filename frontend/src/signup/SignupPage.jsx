@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { checkAddress, egp, getPlans, planFeatures, sendNewCode, signupStatus, startSignup, subscribe, verifyCode } from "./api.js";
 import { PLATFORM_DOMAIN } from "../api.js";
+import EmbedSnippet from "../components/EmbedSnippet.jsx";
 import "../platform.css";
 import "./signup.css";
 
@@ -326,6 +327,13 @@ export default function SignupPage() {
                   <div className="done-actions">
                     <a className="btn btn-lg" href={status.login_url || status.admin_url}>Open admin <Arrow /></a>
                     <a className="btn-ghost btn-lg" href={status.url}>Open the chat</a>
+                  </div>
+                  <div className="done-embed">
+                    <h3>Add the chat to your university's website</h3>
+                    <p>Students can then ask from any page of your website. You can also find this code later
+                      on the admin page, under <b>Website</b>.</p>
+                    <EmbedSnippet chatUrl={status.url} name={`${status.short_name || form.short || status.university} Assistants`}
+                                  colour={status.colour || form.primary} />
                   </div>
                 </>
               )}
