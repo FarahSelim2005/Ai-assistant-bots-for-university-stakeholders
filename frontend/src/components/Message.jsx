@@ -99,7 +99,13 @@ export default function Message({ message, onRate, onResend, busy }) {
             <span className="file-card-icon">📄</span>
             <span className="file-card-name">{message.file.download_name}</span>
             <a className="tbtn ghost" href={message.file.view_url} target="_blank" rel="noreferrer">View</a>
-            <a className="tbtn" href={message.file.url} download={message.file.download_name}>Download</a>
+            <a className="tbtn icon" href={message.file.url} download={message.file.download_name}
+               aria-label={`Download ${message.file.download_name}`} title="Download">
+              <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor"
+                   strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M12 4v11M7 10l5 5 5-5M5 20h14" />
+              </svg>
+            </a>
             {message.file.word_url && (
               <a className="tbtn ghost" href={message.file.word_url} download={message.file.word_name}
                  title="The same CV as a Word file, to fill in the [placeholders]">Word</a>

@@ -215,6 +215,27 @@ NO_STRENGTHS = {"en": "You have a clear starting point: your education and skill
 MODEL_TAG = re.compile(r"^\s*</?(?:tool_call|think)>\s*$")
 RATING_LABEL = {"en": "Rating:", "ar": "التقييم:"}
 IMPROVE_LABEL = {"en": "Most important to improve:", "ar": "أهم حاجات محتاجة تتحسن:"}
+# Written from the CV when the model stopped before these lists (add_missing_lists)
+STRENGTHS_LABEL = {"en": "Strengths:", "ar": "نقاط القوة:"}
+SECTIONS_LABEL = {"en": "Section by section:", "ar": "تحليل كل جزء:"}
+CV_STRENGTHS = {  # rubric item -> strength, when the CV has the item's full points
+    "experience": {"en": "Work experience with what you did in each role.", "ar": "خبرة عملية فيها اللي عملته في كل دور."},
+    "numbers in bullets": {"en": "Results shown with numbers.", "ar": "نتايج موضحة بالأرقام."},
+    "LinkedIn/GitHub": {"en": "Links to your online profiles.", "ar": "لينكات لحساباتك."},
+    "projects/activities": {"en": "Projects or activities that show your skills.", "ar": "مشاريع أو أنشطة بتوضح مهاراتك."},
+    "skills": {"en": "A good range of skills.", "ar": "مجموعة مهارات كويسة."},
+    "education dates": {"en": "Education with clear dates.", "ar": "التعليم بتواريخ واضحة."},
+    "languages": {"en": "Languages listed.", "ar": "اللغات مكتوبة."},
+}
+ADD_NUMBERS = {"en": "Add numbers to your bullets (results, sizes, percentages).",
+               "ar": "ضيف أرقام في النقاط (نتايج، أعداد، نسب)."}
+SUMMARY_DONE = {"en": "Summary: clear, and says what you are looking for.", "ar": "الملخص: واضح وبيقول إنت عايز إيه."}
+SUMMARY_NO_ROLE = {"en": "Summary: describes you, but does not say which role you want.",
+                   "ar": "الملخص: بيوصفك، بس مش بيقول عايز أنهي وظيفة."}
+NO_SUMMARY = {"en": "Summary: missing; add two lines about you and the role you want.",
+              "ar": "الملخص: مش موجود؛ اكتب سطرين عنك وعن الوظيفة اللي عايزها."}
+EXPERIENCE_DONE = {"en": "Experience: roles with what you did.", "ar": "الخبرات: أدوار فيها اللي عملته."}
+EXPERIENCE_GAPS = {"en": "Experience: some roles have no description yet.", "ar": "الخبرات: فيه أدوار لسه من غير وصف."}
 VERDICTS = [(8, "Strong CV", "CV قوي"), (6, "Good CV with a few gaps", "CV كويس بس فيه شوية حاجات ناقصة"),
             (4, "Needs work", "محتاج شغل"), (0, "Needs a lot of work", "محتاج شغل كتير")]
 
@@ -692,7 +713,7 @@ def check_analysis(analysis: str, cv: str, condensed: bool = False, original: st
         not_needed.append(ABOUT_FIRST_ROLE)
     elif not has_job and language == "en":
         not_needed.append(ABOUT_JOB)
-    lines = analysis.splitlines()
+    lines = add_missing_lists(analysis.splitlines(), cv, language, role_stated, many_skills, has_job)
     lines = remove_items(lines, WHAT_I_CHANGED, not_made, "changes not made to this CV")
     lines = remove_items(lines, STRENGTHS, unsupported, "strengths not supported by the CV")
     lines = remove_items(lines, TO_IMPROVE, not_needed, "advice the CV does not need")
@@ -816,6 +837,33 @@ def fit_to_length(cv: str, analysis: str) -> tuple[str, str, bytes]:
     for note, already in notes:
         lines = add_change(lines, note, language, already)
     return cv, check_length("\n".join(lines), pages(pdf)), pdf
+
+
+def add_missing_lists(lines: list[str], cv: str, language: str, role_stated: bool, many_skills: bool,
+                      has_job: bool) -> list[str]:
+    """When the model stopped before its lists (after "What I changed", with no Strengths, Most
+    important to improve or Section by section), they are written from the CV: Strengths (the
+    rubric items with full points), Most important to improve (numbers in the bullets, then the
+    advice check_analysis adds next) and Section by section. An analysis with any of these lists
+    is kept as the model wrote it."""
+    if any(pattern.match(line) for line in lines for pattern in (STRENGTHS, TO_IMPROVE, SECTION_BY_SECTION)):
+        return lines
+    _, sections = cv_sections(cv)
+    full = {name.split(" (")[0] for name, points in rubric(cv) if points >= 1}
+    strengths = [text[language] for name, text in CV_STRENGTHS.items() if name in full][:4] or [NO_STRENGTHS[language]]
+    advice = [ADD_NUMBERS[language]] if has_job and not numbers_in_bullets(sections) else []
+    summary = (SUMMARY_DONE if role_stated else SUMMARY_NO_ROLE) if real(sections.get("summary", [])) else NO_SUMMARY
+    log.warning("CV analysis: the model stopped before its lists; Strengths, Most important to improve "
+                "and Section by section written from the CV")
+    while lines and not lines[-1].strip():
+        lines = lines[:-1]
+    return lines + [
+        "", STRENGTHS_LABEL[language], *[f"- {item}" for item in strengths],
+        "", IMPROVE_LABEL[language], *[f"{n}. {item}" for n, item in enumerate(advice, 1)],
+        "", SECTIONS_LABEL[language], f"- {summary[language]}",
+        f"- {(NO_JOB_YET if not has_job else EXPERIENCE_GAPS if NO_DETAILS in cv else EXPERIENCE_DONE)[language]}",
+        f"- {(MANY_SKILLS if many_skills else FEW_SKILLS)[language]}",
+    ]
 
 
 def check_length(analysis: str, pages: int) -> str:

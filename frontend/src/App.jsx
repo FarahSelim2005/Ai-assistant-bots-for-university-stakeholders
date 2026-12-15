@@ -370,7 +370,6 @@ export default function App({ initialAgent }) {
                 <span className="muted"> · ask for more changes, e.g. "make it shorter"</span>
               </span>
               <a className="doc-view" href={activeDoc.view_url} target="_blank" rel="noreferrer">View</a>
-              <a className="doc-download" href={activeDoc.url} download={activeDoc.download_name}>Download</a>
               <button type="button" className="secondary" onClick={() => stopEditing()} disabled={loading}
                       title="Stop working on this document">Close</button>
             </div>

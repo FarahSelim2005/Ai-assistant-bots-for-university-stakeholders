@@ -296,6 +296,21 @@ class AnalysisCheck(unittest.TestCase):
             "Strengths:", "- You have a clear starting point: your education and skills.",
             "Most important to improve:", "1. Tailor your summary and skills to each job you apply for."])
 
+    def test_lists_written_when_the_model_stopped_after_its_changes(self):
+        # The model's analysis ends after "What I changed": Strengths, Most important to improve
+        # and Section by section are written from the CV
+        from app.documents.cv_analysis import check_analysis
+        analysis = "\n".join(["CV ANALYSIS", "Rating: 9/10 - Strong CV", "",
+                              "What I changed:", "- Reformatted into the Student template."])
+        checked = check_analysis(analysis, NO_LINKEDIN_CV).splitlines()
+        self.assertEqual(checked[3:5], ["What I changed:", "- Reformatted into the Student template."])
+        improve = checked.index("Most important to improve:")
+        self.assertTrue(checked.index("Strengths:") < improve < checked.index("Section by section:"))
+        self.assertIn("1. Add numbers to your bullets (results, sizes, percentages).", checked)
+        self.assertTrue(any(line.endswith("Add a link to your LinkedIn profile.") for line in checked[improve:]))
+        self.assertIn("- Summary: describes you, but does not say which role you want.", checked)
+        self.assertIn("- Experience: some roles have no description yet.", checked)  # the Cashier role
+
     def test_arabic_cv_notes_and_strengths(self):
         from app.documents.cv_analysis import check_analysis
         analysis = "\n".join(["تحليل الـ CV", "التقييم: 9/10 - ممتاز", "ما غيرته:",
