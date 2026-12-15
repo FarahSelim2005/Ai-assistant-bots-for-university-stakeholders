@@ -375,8 +375,6 @@ a.choice-card { text-decoration: none; }
 }
 .floor.active { background: var(--brand-accent); color: #fff; border-color: #b8860b; }
 
-.maps-link { font-size: 13px; color: var(--brand-primary); text-decoration: none; font-weight: 600; }
-.maps-link:hover { text-decoration: underline; }
 
 /* Star rating: buttons are in order 5..1 and shown reversed, so "hover ~ button"
    highlights the hovered star and every star to its left. */
@@ -784,3 +782,37 @@ a.choice-card { text-decoration: none; }
 .embedded .start-intro { display: none; }
 .embedded .start-choice { padding: 20px; justify-content: flex-start; }
 .embedded .start-logo { width: 180px; height: auto; margin-bottom: 20px; }
+
+/* ================= Campus map full screen (MapZoom.jsx) ================= */
+button.map-zoom-open {
+  position: relative; display: block; align-self: start; width: 100%; padding: 0; margin: 0;
+  border: 0; background: none; cursor: zoom-in; font: inherit; color: inherit; text-align: inherit;
+}
+button.map-zoom-open:hover:not(:disabled) { background: none; }
+.map-zoom-hint {
+  position: absolute; right: 8px; bottom: 8px; padding: 3px 9px; border-radius: 999px;
+  font-size: 12px; font-weight: 600; background: rgba(0, 0, 0, .6); color: #fff; pointer-events: none;
+}
+.map-viewer {
+  position: fixed; inset: 0; z-index: 1000; display: flex; flex-direction: column;
+  background: #16181c; color: #fff;
+}
+.map-viewer-bar { display: flex; align-items: center; gap: 8px; padding: 10px 12px; }
+.map-viewer-bar span { min-width: 48px; text-align: center; font-size: 14px; font-variant-numeric: tabular-nums; }
+.map-viewer-bar button {
+  min-width: 40px; height: 40px; padding: 0 12px; border-radius: 10px; font: inherit; font-size: 18px; font-weight: 600; line-height: 1;
+  color: #fff; background: rgba(255, 255, 255, .12); border: 1px solid rgba(255, 255, 255, .25); cursor: pointer;
+}
+.map-viewer-bar button:hover:not(:disabled) { background: rgba(255, 255, 255, .22); }
+.map-viewer-bar button:disabled { opacity: .4; cursor: default; }
+.map-viewer-bar .map-viewer-close { margin-left: auto; }
+.map-viewer-stage {
+  flex: 1; min-height: 0; display: grid; place-items: center; overflow: hidden;
+  touch-action: none; user-select: none; -webkit-user-select: none; cursor: grab;
+}
+.map-viewer-stage:active { cursor: grabbing; }
+.map-viewer-content { transform-origin: center; will-change: transform; }
+.map-viewer .map-svg { display: block; width: min(96vw, 1100px); max-height: 80dvh; }
+.map-viewer .own-map { display: inline-block; }
+.map-viewer .own-map img { width: auto; max-width: 96vw; max-height: 80dvh; -webkit-user-drag: none; }
+.map-viewer-help { margin: 0; padding: 8px 12px 14px; text-align: center; font-size: 12px; color: #b9bcc2; }

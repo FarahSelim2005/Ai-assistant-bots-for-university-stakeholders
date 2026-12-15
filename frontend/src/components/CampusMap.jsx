@@ -6,6 +6,7 @@
 // Directions" and place sections of backend/data/raw/campus_buildings.md.
 // Other universities draw their own campus in the admin: OwnCampusMap.jsx.
 import { googleMapsWalkingUrl, placeWalkingUrl } from "../campusGeo.js";
+import MapZoom from "./MapZoom.jsx";
 import { tenant } from "../tenant.js";
 import OwnCampusMap from "./OwnCampusMap.jsx";
 
@@ -66,8 +67,6 @@ const PLACES = {
 
 const FLOORS = [4, 3, 2, 1, 0]; // drawn top to bottom
 const FLOOR_LABELS = ["G", "1", "2", "3", "4"];
-const GOOGLE_MAPS_URL =
-  "https://www.google.com/maps/search/?api=1&query=German+International+University+GIU+New+Administrative+Capital";
 
 // Map pin drawn above a highlighted building or place.
 function Pin({ x, y }) {
@@ -101,6 +100,7 @@ function GiuCampusMap({ locations = [], places = [], askedBuildings = [] }) {
       </div>
 
       <div className="map-body">
+        <MapZoom>
         <svg viewBox="0 -96 520 324" className="map-svg" role="img"
              aria-label={`Campus map highlighting ${highlighted.join(", ")}`}>
           {/* Road and car park along the south-east side */}
@@ -143,6 +143,7 @@ function GiuCampusMap({ locations = [], places = [], askedBuildings = [] }) {
             );
           })}
         </svg>
+        </MapZoom>
 
         <div className="map-details">
           {buildings.map((letter) => {
@@ -194,10 +195,6 @@ function GiuCampusMap({ locations = [], places = [], askedBuildings = [] }) {
               </div>
             </div>
           ))}
-
-          <a href={GOOGLE_MAPS_URL} target="_blank" rel="noreferrer" className="maps-link">
-            Directions to the GIU campus in Google Maps ↗
-          </a>
         </div>
       </div>
     </div>

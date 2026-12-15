@@ -4,6 +4,7 @@
 // from the entrances' locations. GIU's built-in map is CampusMap.jsx.
 import { API_URL } from "../api.js";
 import { walkingUrlTo } from "../campusGeo.js";
+import MapZoom from "./MapZoom.jsx";
 
 const hasSpot = (item) => item?.x != null && item?.y != null;
 
@@ -22,8 +23,9 @@ export default function OwnCampusMap({ campus, locations = [], places = [], aske
       </div>
       <div className={campus.image_url ? "map-body" : "map-body single"}>
         {campus.image_url && (
+          <MapZoom>
           <div className="own-map">
-            <img src={`${API_URL}${campus.image_url}`} alt="Campus map" />
+            <img src={`${API_URL}${campus.image_url}`} alt="Campus map" draggable="false" />
             {campus.buildings.filter(hasSpot).map((b) => (
               <span key={b.code} className={codes.includes(b.code) ? "own-map-tag active" : "own-map-tag"}
                     style={{ left: `${b.x * 100}%`, top: `${b.y * 100}%` }}>{b.code}</span>
@@ -36,6 +38,7 @@ export default function OwnCampusMap({ campus, locations = [], places = [], aske
               </svg>
             ))}
           </div>
+          </MapZoom>
         )}
 
         <div className="map-details">

@@ -7,6 +7,7 @@ import ComingSoon from "./components/ComingSoon.jsx";
 import CheckoutPage from "./signup/CheckoutPage.jsx";
 import SignupPage from "./signup/SignupPage.jsx";
 import { CONSOLE_HOST, PLATFORM_DOMAIN, SIGNUP_HOST, siteUrl } from "./api.js";
+import { keepPageSize } from "./pageSize.js";
 import { findAssistant, loadTenant } from "./tenant.js";
 import "./App.css";
 
@@ -14,6 +15,7 @@ import "./App.css";
 // "/admin" opens the university admin, "/checkout/<id>" a payment page; "/?agent=<id>" (e.g. from a hand-over link) opens that
 // assistant directly, or a "not available" page if this university has no such assistant.
 const root = createRoot(document.getElementById("root"));
+keepPageSize();  // the page size chosen on this phone (pageSize.js)
 
 // In the chat widget on a university's website (public/widget.js, which opens /?embed=1 in a
 // frame): the widget's button and title follow the university's current colour and name. Only

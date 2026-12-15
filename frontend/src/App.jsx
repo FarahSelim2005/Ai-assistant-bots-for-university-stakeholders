@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { assistantsFor, audienceTitle, findAssistant, hasSkill, initials, tenant } from "./tenant.js";
 import { closeDocument, fileUrl, sendFeedback, sendMessage, startSession } from "./api.js";
+import { PAGE_SIZES, pageSize, setPageSize } from "./pageSize.js";
 import CallScreen, { callSupported } from "./components/CallScreen.jsx";
 import Message from "./components/Message.jsx";
 import StartScreen from "./components/StartScreen.jsx";
@@ -24,6 +25,8 @@ export default function App({ initialAgent }) {
   const [messages, setMessages] = useState([]);
   const [input, setInput] = useState("");
   const [sideOpen, setSideOpen] = useState(false); // phones: the assistants list under the top bar
+  const [size, setSize] = useState(pageSize);       // phones: the page size (pageSize.js)
+  const changeSize = (next) => { setPageSize(next); setSize(next); };
   // Files chosen for the next message, each { filename, dataUrl, isImage }
   const [attachments, setAttachments] = useState([]);
   const [menuOpen, setMenuOpen] = useState(false); // the "+" menu (upload files, analyze my CV)
@@ -292,6 +295,17 @@ export default function App({ initialAgent }) {
         <div className="tuser">
           <span>Using the chat as {audienceTitle(userType).toLowerCase()}</span>
           <span><button type="button" className="tlink" onClick={newChat}>Change</button></span>
+        </div>
+        {/* Phones only: show the whole page smaller, so more of the chat fits (pageSize.js) */}
+        <div className="tsize">
+          <span>Page size</span>
+          <span className="tsize-buttons">
+            <button type="button" aria-label="Smaller page" disabled={size === PAGE_SIZES.at(-1)}
+                    onClick={() => changeSize(PAGE_SIZES[PAGE_SIZES.indexOf(size) + 1])}>−</button>
+            <b>{Math.round(size * 100)}%</b>
+            <button type="button" aria-label="Larger page" disabled={size === PAGE_SIZES[0]}
+                    onClick={() => changeSize(PAGE_SIZES[PAGE_SIZES.indexOf(size) - 1])}>+</button>
+          </span>
         </div>
       </aside>
 

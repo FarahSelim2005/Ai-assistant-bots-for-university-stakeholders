@@ -84,6 +84,7 @@ button.tbtn.ghost:hover:not(:disabled) { background: #f6f6f7; filter: none; }
 .tapp .edit-message textarea { color: #1b1d21; }
 
 button.tmenu { display: none; }
+.tsize { display: none; }  /* phones only */
 
 @media (max-width: 760px) {
   .tapp { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr); height: 100dvh; }
@@ -110,4 +111,14 @@ button.tmenu { display: none; }
   .thead, .tbody { padding-left: 14px; padding-right: 14px; }
   .tfoot .composer { margin: 10px 12px 12px; }
   .tfoot > .error, .tfoot > .doc-bar, .tfoot > .pending-files { margin: 8px 14px 0; }
+  /* "Page size" in the Assistants menu */
+  .tsize { display: flex; align-items: center; justify-content: space-between; font-size: 13px; color: #c3c6cc; }
+  .tsize-buttons { display: flex; align-items: center; gap: 10px; }
+  .tsize-buttons b { min-width: 40px; text-align: center; color: #fff; font-variant-numeric: tabular-nums; }
+  .tsize-buttons button { width: 36px; height: 32px; padding: 0; display: grid; place-items: center;
+    font: inherit; font-size: 20px; font-weight: 600; line-height: 1; color: #fff; cursor: pointer;
+    background: rgba(255, 255, 255, .1); border: 1px solid rgba(255, 255, 255, .25); border-radius: 8px; }
+  .tsize-buttons button:hover:not(:disabled) { background: rgba(255, 255, 255, .2); }
+  .tsize-buttons button:disabled { opacity: .35; cursor: default; }
+  .embedded .tsize { display: none; }  /* inside a website's chat window the website decides the size */
 }
