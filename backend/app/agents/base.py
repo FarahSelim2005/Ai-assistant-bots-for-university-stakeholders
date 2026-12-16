@@ -16,6 +16,7 @@ from app.rag.retriever import RetrievedChunk, retrieve_best
 
 MAX_QUESTION_LENGTH = 6000  # a pasted CV fits (about 900 words)
 ROOM_FACTS_SOURCE = "Room numbering rules"
+CAMPUS_FACTS_SOURCE = "Campus map"
 
 
 @dataclass
@@ -73,6 +74,11 @@ class BaseAgent:
                        if self.campus_map else [])
         if asked_rooms:
             relevant.insert(0, RetrievedChunk(room_facts(asked_rooms), ROOM_FACTS_SOURCE, 1.0))
+        # Another university's buildings and places are often only on the campus map its admin
+        # drew (in no document): what the map says about the ones named is the context then.
+        campus_facts = campus.facts(search_question) if campus and self.campus_map else ""
+        if campus_facts:
+            relevant.insert(0, RetrievedChunk(campus_facts, CAMPUS_FACTS_SOURCE, 1.0))
         # Which agent a question belongs to is decided on the question alone: with the
         # previous question added ("when is the career fair where is the student affairs"),
         # a new topic would be judged by the old one.
@@ -93,7 +99,7 @@ class BaseAgent:
         # built agent whose documents answer it better, then by the agents' descriptions.
         # Career also hands over to agents not built yet: otherwise its model would
         # give general advice on e.g. credit hours instead of pointing to Graduation.
-        if attachment is None and not asked_rooms and best_score < config.HANDOVER_MAX_SCORE:
+        if attachment is None and not asked_rooms and not campus_facts and best_score < config.HANDOVER_MAX_SCORE:
             owner = (self.owner_by_documents(search_question, question_texts, user_type, best_score)
                      or suggest_agent(search_question, self.name, user_type, min_gap=config.HANDOVER_MIN_GAP,
                                       built_only=not self.answers_without_documents))

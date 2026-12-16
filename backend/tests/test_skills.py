@@ -114,6 +114,13 @@ class Skills(unittest.TestCase):
         self.assertEqual(campus.buildings_asked("where is it?", "It is in Building B."), ["B"])
         self.assertEqual([p.key for p in campus.find_places("where can I get food?")], ["cafeteria"])
         self.assertEqual([l.room for l in campus.find_locations("Go to B204, then B901, B0 or M005.")], ["B204"])  # 3 floors
+        # A place or building that is only on the campus map (no document): answered, with the map
+        place, _ = self.run_agent(labs, "where can I get food?")
+        self.assertEqual((place.sources, [p.key for p in place.places]), (["Campus map"], ["cafeteria"]))
+        building, _ = self.run_agent(labs, "where is the engineering building?")
+        self.assertEqual((building.sources, building.buildings), (["Campus map"], ["B"]))
+        nothing, _ = self.run_agent(labs, "what are the lab hours?")
+        self.assertEqual((nothing.answer, nothing.places, nothing.buildings), (labs.fallback_message, [], []))
 
     def test_attachments_need_their_skill(self):
         text_only = agent_from_template("labs_research", DEMO, skills=("files",))

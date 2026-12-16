@@ -186,6 +186,22 @@ class UniversityCampus:
         lower = text.lower()
         return [place for place in self.places if any(word in lower for word in place.keywords)]
 
+    def facts(self, question: str) -> str:
+        """What the campus map says about the buildings and places a question names ("where is
+        the swimming pool?", "where is the AUC Library?"), given to the model as reliable context:
+        they are often in no document, only on the campus map the admin drew. "" when it names none."""
+        lines = []
+        for code in self.buildings_asked(question):
+            b = self.buildings[code]
+            floors = int(b.get("floors", 0))
+            above = "only a ground floor" if floors == 0 else f"a ground floor and {floors} floor{'s' if floors > 1 else ''} above it"
+            lines.append(f"Building {code} is the {b['name']}; it has {above}. "
+                         f"It is marked on the campus map shown under this answer.")
+        for place in self.find_places(question):
+            lines.append(f"The {place.name} is on the campus, outside the buildings. "
+                         f"It is marked on the campus map shown under this answer.")
+        return " ".join(lines)
+
     def buildings_asked(self, question: str, answer: str = "") -> list[str]:
         codes = []
         for match in list(self.building_word.finditer(question)) + list(self.letter_at_end.finditer(question)):
