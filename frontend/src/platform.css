@@ -307,3 +307,9 @@
 .pf .embed-steps { margin: 0; padding-left: 20px; display: grid; gap: 8px; font-size: 13.5px; line-height: 1.55; }
 .pf .embed-steps ul { margin: 6px 0 0; padding-left: 18px; display: grid; gap: 4px; }
 .pf .embed-steps code { font-family: var(--font-mono, ui-monospace, Consolas, monospace); font-size: 12px; background: var(--sunken, #f1f2f4); padding: 1px 5px; border-radius: 4px; }
+
+/* Admin, Website: the university's own domain */
+.pf .domain-add { display: flex; gap: 8px; flex-wrap: wrap; }
+.pf .domain-add .finput { flex: 1 1 260px; }
+.pf .dns-records { margin: 6px 0; padding-left: 18px; line-height: 1.7; }
+.pf .dns-records code { font-family: var(--font-mono); background: var(--sunken); padding: 1px 6px; border-radius: 5px; }

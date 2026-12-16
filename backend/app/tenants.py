@@ -117,7 +117,8 @@ def by_host(host: str) -> Tenant | None:
     if cached and cached[0] > now:
         return cached[1]
     with get_connection() as conn:
-        row = conn.execute(SELECT_TENANT + "JOIN tenant_domains d ON d.tenant_id = t.id WHERE d.host = %s",
+        # Only verified hosts: a domain a university added opens nothing until its DNS points here
+        row = conn.execute(SELECT_TENANT + "JOIN tenant_domains d ON d.tenant_id = t.id WHERE d.host = %s AND d.verified",
                            (host,)).fetchone()
     if len(_by_host) >= CACHE_MAX_HOSTS:
         _by_host.clear()
@@ -198,7 +199,8 @@ class TenantMiddleware:
 
 async def tls_check(scope, receive, send):
     """Caddy's on-demand TLS check (Caddyfile): 200 if ?domain=<host> is one of the platform's own
-    addresses or belongs to a university in tenant_domains, else 404. So a university added in the console or by sign-up gets its HTTPS
+    addresses or a verified host of a university in tenant_domains (by_host), else 404: a domain a
+    university added gets no certificate until its DNS was checked. So a university added in the console or by sign-up gets its HTTPS
     certificate on its first visit, and nobody can make Caddy fetch certificates for other names."""
     domain = parse_qs(scope.get("query_string", b"").decode()).get("domain", [""])[0]
     try:

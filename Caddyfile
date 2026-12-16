@@ -3,7 +3,8 @@
 # so the backend still finds the university (TenantMiddleware).
 # Certificates are made on demand: the first visit to a new address asks the backend
 # (/tls-check) whether it belongs to a university, so universities added in the console or
-# by sign-up get HTTPS by themselves. ACME_EMAIL comes from backend/.env.
+# by sign-up get HTTPS by themselves. A university's own domain (Admin -> Website) gets one
+# only after its DNS check passed (tenant_domains.verified). ACME_EMAIL comes from backend/.env.
 {
 	email {$ACME_EMAIL}
 	on_demand_tls {

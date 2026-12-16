@@ -655,6 +655,36 @@ cd docs/widget-demo
 python -m http.server 8080      # then open http://localhost:8080 and click the button
 ```
 
+## A university's own domain
+
+A university can open its chat on its own address (for example `chat.auc.edu.eg`) without the
+platform owner: **Admin → Website → Your own domain** (`app/domains.py`, `app/routers/domains.py`).
+
+1. The admin types the domain and adds it. It is saved in `tenant_domains` as **not verified**;
+   an unverified domain is never used: it opens no chat (`404`) and gets no certificate.
+2. At the domain's DNS provider they create a **CNAME** record from the domain to
+   `<slug>.<PLATFORM_DOMAIN>` (e.g. `auc.unibots.duckdns.org`), or an **A** record to the server's
+   public IP (`SERVER_PUBLIC_IP`).
+3. **Check** looks the domain up in DNS and marks it verified only when every address it points to
+   is this server's (`SERVER_PUBLIC_IP`, or the addresses of `<slug>.<PLATFORM_DOMAIN>` and
+   `PLATFORM_DOMAIN`). Checking again after the DNS moved elsewhere marks it not verified again.
+4. Only then does `/tls-check` (Caddy's on-demand certificate question) answer yes, so nobody gets
+   a certificate for a domain they do not control; the first HTTPS visit makes the certificate.
+5. **Remove** deletes the domain. A domain belongs to one university only: another university
+   adding it is told it is already in use. Up to 5 own domains per university; addresses under
+   `PLATFORM_DOMAIN`, IP addresses and `localhost` cannot be added.
+
+Needs migration `013_custom_domains.sql` (`verified`, `custom`, `added_at`, `verified_at` on
+`tenant_domains`; the hosts that already exist stay verified) and, on the server, in
+`backend/.env`:
+
+```
+SERVER_PUBLIC_IP=<the server's public IPv4, the address PLATFORM_DOMAIN points to>
+```
+
+(several addresses may be separated by commas; without it the check uses the addresses of
+`<slug>.<PLATFORM_DOMAIN>`).
+
 ## Assistants
 
 Each university creates its own assistants, any number and any name. They are rows of the
@@ -939,10 +969,11 @@ backend/
     usage.py             tokens per model call, the monthly cap, the paused-subscription check
     universities.py      making a university (console wizard and sign-up) and deleting one
     university_backup.py export and restore of one university (rows and documents, one zip file)
+    domains.py           a university's own domain: allowed names, the DNS check
     mail.py              email with smtplib (or the backend's log without SMTP_HOST)
     billing/             providers.py (payment provider interface, the simulated provider), service.py (subscriptions)
     schemas.py           request/response models
-    routers/             tenant.py (GET /tenant), console.py (/console), signup.py (/signup), billing.py (/billing, /admin/billing), session.py, chat.py, feedback.py, speech.py, documents.py (document editor), admin.py (admin page)
+    routers/             tenant.py (GET /tenant), domains.py (/admin/domains), console.py (/console), signup.py (/signup), billing.py (/billing, /admin/billing), session.py, chat.py, feedback.py, speech.py, documents.py (document editor), admin.py (admin page)
     documents/           document editor: formats.py (read/edit/save each format), editor.py (model -> JSON edits), storage.py
     agents/              base.py (shared flow), configured.py (an assistant from the agents table), __init__.py (loading
                          and caching each university's assistants), templates.py, internship_career.py (CV rewrites),
@@ -959,6 +990,7 @@ backend/
     test_skills.py       skills, prompts built from parts, chat routing by skill
     test_billing.py      sign-up, email codes, payments, renewals, grace, pause, cancel, review (needs TEST_DB_NAME)
     test_university_backup.py  export and restore of one university (needs TEST_DB_NAME)
+    test_domains.py      own domains: DNS check, certificates and chat only when verified (needs TEST_DB_NAME)
   migrations/            numbered SQL files (000_base.sql, 001_tenants.sql, ...)
   scripts/
     migrate.py           apply the pending migrations

@@ -116,6 +116,11 @@ SITE_URL = os.getenv("SITE_URL", "") or "http://{host}:5173"
 CONSOLE_HOST = f"console.{PLATFORM_DOMAIN}"
 SIGNUP_HOST = f"signup.{PLATFORM_DOMAIN}"
 PLATFORM_HOSTS = {CONSOLE_HOST, SIGNUP_HOST} | ({PLATFORM_DOMAIN} if PLATFORM_DOMAIN != "localhost" else set())
+# The server's public IP address(es), comma-separated: a university's own domain (added on its
+# admin page) is verified when its DNS points here, by an A record to one of these or a CNAME to
+# <slug>.PLATFORM_DOMAIN (whose addresses count too).
+SERVER_PUBLIC_IPS = [ip.strip() for ip in os.getenv("SERVER_PUBLIC_IP", "").split(",") if ip.strip()]
+MAX_CUSTOM_DOMAINS = 5  # per university
 
 
 def site_url(host: str) -> str:

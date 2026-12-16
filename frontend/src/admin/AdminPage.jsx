@@ -137,7 +137,7 @@ export default function AdminPage() {
           {current.key === "assistants" && <AssistantsPage call={call} onChanged={refreshCounts} openDocuments={(id) => open("documents", id)} />}
           {current.key === "documents" && <DocumentsTab key={documentsFor} call={call} initialFilter={documentsFor} onChanged={refreshCounts} />}
           {current.key === "branding" && <BrandingTab call={call} />}
-          {current.key === "website" && <WebsitePage />}
+          {current.key === "website" && <WebsitePage call={call} />}
           {current.key === "users" && <UsersPage call={call} me={session.user} />}
           {current.key === "analytics" && <AnalyticsPage call={call} />}
           {current.key === "signin" && <SignInPage call={call} me={session.user} />}
