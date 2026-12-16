@@ -705,10 +705,23 @@ starting a chat and the admin pages do not.
 - **Questions / minute**: a university's chat requests in any 60 seconds. One more gets 429 with
   `Retry-After` (the seconds until one fits again), and no model is called.
 - **Per visitor**: at most `VISITOR_REQUESTS_PER_MINUTE` (default 10, in `backend/.env`; 0 turns
-  it off) chat requests from one IP address to one university a minute, so one visitor or bot
-  cannot use up the university's limit. Behind Caddy the real address comes from
-  `X-Forwarded-For` (Uvicorn's `--proxy-headers`). A voice question counts twice: once for
-  the transcription and once for the question.
+  it off) chat requests from one visitor to one university a minute, so one visitor cannot use
+  up the university's limit. A visitor is the chat's **browser id**: a random id the chat keeps
+  in the browser (`localStorage`) and sends as `X-Visitor-Id`. It is not a login and says
+  nothing about the person. Students on one campus Wi-Fi share one public IP address, so each
+  is counted by their own id. A request without an id (an old page, a script) is counted by
+  its IP address.
+- **Per IP address** (a safety net against bots, which can send a new id every time): at most
+  `VISITOR_IP_REQUESTS_PER_MINUTE` (default 120; 0 turns it off) chat requests from one
+  address to one university a minute, with or without ids. It is high because a whole campus
+  may share one address.
+- **Real addresses behind Caddy**: Caddy ignores any `X-Forwarded-For` a client sends (against
+  spoofing) and sets it to the address that connected to it; Uvicorn's `--proxy-headers
+  --forwarded-allow-ips "*"` (`backend/Dockerfile`) makes that the request's client address.
+  So the backend counts the visitor's address, not Caddy's `172.18.x.x`. To check on the
+  server: `docker compose logs backend` shows each request's address in the access log.
+- **A voice question counts once**: its transcription (`/transcribe`) is checked against the
+  limits and takes a slot, but only the question it becomes (`/chat`) is counted.
 - A request turned away by a per-minute limit is not counted, so waiting is enough.
 - Both university limits are stored with the plan (migration `014_plan_rate_limits.sql`) and
   changed in the console's **Plans & prices** (they apply at once).
@@ -1027,7 +1040,7 @@ backend/
     test_billing.py      sign-up, email codes, payments, renewals, grace, pause, cancel, review (needs TEST_DB_NAME)
     test_university_backup.py  export and restore of one university (needs TEST_DB_NAME)
     test_domains.py      own domains: DNS check, certificates and chat only when verified (needs TEST_DB_NAME)
-    test_limits.py       fair-use limits: per university, per visitor, after a minute, at once (needs TEST_DB_NAME)
+    test_limits.py       fair-use limits: per university, per visitor (browser id), per address, voice, behind Caddy, at once (needs TEST_DB_NAME)
   migrations/            numbered SQL files (000_base.sql, 001_tenants.sql, ...)
   scripts/
     migrate.py           apply the pending migrations

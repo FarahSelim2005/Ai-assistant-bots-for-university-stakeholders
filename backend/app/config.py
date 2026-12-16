@@ -124,7 +124,10 @@ MAX_CUSTOM_DOMAINS = 5  # per university
 
 # Fair use of the shared model API keys (app/limits.py). Per university the plan decides
 # (plans.requests_per_minute and parallel_requests, console: Plans & prices); per visitor:
-VISITOR_REQUESTS_PER_MINUTE = int(os.getenv("VISITOR_REQUESTS_PER_MINUTE", "10"))  # one IP within one university; 0: no limit
+# One visitor (the chat's browser id; without one, the IP address) within one university; 0: no limit
+VISITOR_REQUESTS_PER_MINUTE = int(os.getenv("VISITOR_REQUESTS_PER_MINUTE", "10"))
+# One IP address within one university, against bots; high, as a campus Wi-Fi is one address. 0: no limit
+VISITOR_IP_REQUESTS_PER_MINUTE = int(os.getenv("VISITOR_IP_REQUESTS_PER_MINUTE", "120"))
 CHAT_SLOT_WAIT_SECONDS = 10  # a request over the university's parallel limit waits this long, then 429
 
 

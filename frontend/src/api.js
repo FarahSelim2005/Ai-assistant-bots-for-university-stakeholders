@@ -18,11 +18,27 @@ export function siteUrl(host) {
 // (backend app/limits.py). Other 429s (a paused subscription, the monthly cap) keep their text.
 export const BUSY = "Many questions right now, please try again in a few seconds.";
 
+// This browser's random id, sent with every chat request (X-Visitor-Id), so the backend's
+// per-visitor limit counts each student, also when a whole campus Wi-Fi shares one address.
+// It is not a login and says nothing about the person; clearing the browser's data makes a new one.
+const VISITOR_KEY = "visitorId";
+let visitor = null;
+function visitorId() {
+  if (visitor) return visitor;
+  try { visitor = localStorage.getItem(VISITOR_KEY); } catch { /* storage blocked: an id for this page only */ }
+  if (!visitor || !/^[A-Za-z0-9-]{8,64}$/.test(visitor)) {
+    visitor = globalThis.crypto?.randomUUID?.()
+      || Array.from({ length: 4 }, () => Math.random().toString(36).slice(2, 10)).join("-");
+    try { localStorage.setItem(VISITOR_KEY, visitor); } catch { /* kept in memory only */ }
+  }
+  return visitor;
+}
+
 // `signal` (optional) lets the caller cancel the request, e.g. the chat's Stop button.
 async function post(path, body, signal) {
   const response = await fetch(`${API_URL}${path}`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", "X-Visitor-Id": visitorId() },
     body: JSON.stringify(body),
     signal,
   });

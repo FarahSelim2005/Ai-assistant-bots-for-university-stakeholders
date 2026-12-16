@@ -2,20 +2,24 @@
 skipped without it). No model is called: the chat's work is stubbed.
 
 University A at its limit gets 429 while university B still gets answers; one visitor at the
-limit does not block another visitor of the same university; the limits reset after a minute;
-the parallel limit makes extra requests wait, then 429; only chat requests count.
+limit does not block another visitor of the same university, also behind the same address
+(campus Wi-Fi): visitors are counted by the chat's browser id; a much higher limit per address
+stops bots; a voice question counts once; the limits reset after a minute; the parallel limit
+makes extra requests wait, then 429; only chat requests count; behind a proxy (Caddy) the
+visitor's real address is counted, not the proxy's.
 """
 import threading
 import time
 from unittest import mock
 
 from fastapi.testclient import TestClient
+from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
 from app import config, limits
 from app.agents.base import AgentResponse
 from app.main import app
-from app.routers import chat, speech
 from app import db
+from app.routers import chat, speech
 from tests.test_tenants import TestDatabaseCase
 
 PLAN = "test_fair_use"
@@ -45,17 +49,25 @@ class FairUse(TestDatabaseCase):
         for target, name, value in [(chat, "answer_question", work), (chat, "save_messages", lambda body, answer: 1),
                                     (limits, "clock", lambda: self.now),
                                     (config, "VISITOR_REQUESTS_PER_MINUTE", 100),
+                                    (config, "VISITOR_IP_REQUESTS_PER_MINUTE", 1000),
                                     (config, "CHAT_SLOT_WAIT_SECONDS", 0.5)]:
             patch = mock.patch.object(target, name, value)
             patch.start()
             self.addCleanup(patch.stop)
 
-    def visitor(self, tenant, ip: str = "198.51.100.1") -> TestClient:
-        return TestClient(app, base_url=f"http://{tenant.slug}.test:8000", client=(ip, 50000))
+    def visitor(self, tenant, ip: str = "198.51.100.1", browser: str | None = None) -> TestClient:
+        """A visitor at `ip`, with the chat's browser id `browser` (None: an old page without one)."""
+        client = TestClient(app, base_url=f"http://{tenant.slug}.test:8000", client=(ip, 50000))
+        if browser:
+            client.headers[limits.VISITOR_HEADER] = browser
+        return client
 
-    def ask(self, tenant, ip: str = "198.51.100.1"):
+    def ask(self, tenant, ip: str = "198.51.100.1", browser: str | None = None):
         conversation = self.a_conversation if tenant is self.a else self.b_conversation
-        return self.visitor(tenant, ip).post("/chat", json={"conversation_id": conversation, "query": "hello"})
+        return self.visitor(tenant, ip, browser).post("/chat", json={"conversation_id": conversation, "query": "hello"})
+
+    def voice(self, tenant, ip: str = "198.51.100.1", browser: str | None = None):
+        return self.visitor(tenant, ip, browser).post("/transcribe", json={"audio_base64": "AAAA", "mime_type": "audio/webm"})
 
     def assert_busy(self, answer):
         self.assertEqual(answer.status_code, 429, answer.text)
@@ -78,19 +90,60 @@ class FairUse(TestDatabaseCase):
 
     def test_one_visitor_does_not_block_another(self):
         self.conn.execute("UPDATE plans SET requests_per_minute = 100 WHERE key = %s", (PLAN,))
+        campus = "198.51.100.1"  # one public address for a whole campus Wi-Fi
         with mock.patch.object(config, "VISITOR_REQUESTS_PER_MINUTE", 2):
-            self.assertEqual(self.ask(self.a, "198.51.100.1").status_code, 200)
-            self.assertEqual(self.ask(self.a, "198.51.100.1").status_code, 200)
-            self.assert_busy(self.ask(self.a, "198.51.100.1"))
-            self.assertEqual(self.ask(self.a, "198.51.100.2").status_code, 200)  # another visitor
-            self.assertEqual(self.ask(self.b, "198.51.100.1").status_code, 200)  # the same visitor elsewhere
-            # A voice question counts like a typed one
-            with mock.patch.object(speech, "transcribe", lambda audio, filename: ("hello", "en")):
-                voice = self.visitor(self.a, "198.51.100.2").post("/transcribe", json={"audio_base64": "AAAA",
-                                                                                       "mime_type": "audio/webm"})
-                self.assertEqual(voice.status_code, 200, voice.text)
-                self.assert_busy(self.visitor(self.a, "198.51.100.2").post(
-                    "/transcribe", json={"audio_base64": "AAAA", "mime_type": "audio/webm"}))
+            self.assertEqual(self.ask(self.a, campus, "student-one-0001").status_code, 200)
+            self.assertEqual(self.ask(self.a, campus, "student-one-0001").status_code, 200)
+            self.assert_busy(self.ask(self.a, campus, "student-one-0001"))
+            # Another student on the same Wi-Fi (another browser id): counted separately
+            self.assertEqual(self.ask(self.a, campus, "student-two-0002").status_code, 200)
+            self.assertEqual(self.ask(self.a, campus, "student-two-0002").status_code, 200)
+            self.assertEqual(self.ask(self.b, campus, "student-one-0001").status_code, 200)  # the same visitor elsewhere
+            # Without a browser id (an old page, a script) the address is the visitor
+            self.assertEqual(self.ask(self.a, "198.51.100.9").status_code, 200)
+            self.assertEqual(self.ask(self.a, "198.51.100.9").status_code, 200)
+            self.assert_busy(self.ask(self.a, "198.51.100.9"))
+            self.assertEqual(self.ask(self.a, "198.51.100.9", "student-three-03").status_code, 200)
+            for bad in ("short", "has spaces in it", "x" * 65):  # not a browser id: counted by address
+                self.assert_busy(self.ask(self.a, "198.51.100.9", bad))
+
+    def test_the_address_limit_stops_bots(self):
+        self.conn.execute("UPDATE plans SET requests_per_minute = 100 WHERE key = %s", (PLAN,))
+        with mock.patch.object(config, "VISITOR_IP_REQUESTS_PER_MINUTE", 4):
+            for n in range(4):  # a bot with a new browser id every time
+                self.assertEqual(self.ask(self.a, "203.0.113.66", f"bot-id-{n:05d}").status_code, 200)
+            self.assert_busy(self.ask(self.a, "203.0.113.66", "bot-id-99999"))
+            self.assertEqual(self.ask(self.a, "198.51.100.1", "student-one-0001").status_code, 200)  # others still answered
+
+    def test_a_voice_question_counts_once(self):
+        self.conn.execute("UPDATE plans SET requests_per_minute = 100 WHERE key = %s", (PLAN,))
+        student = ("198.51.100.1", "student-voice-01")
+        with mock.patch.object(config, "VISITOR_REQUESTS_PER_MINUTE", 2), \
+             mock.patch.object(speech, "transcribe", lambda audio, filename: ("hello", "en")):
+            for _ in range(2):  # two voice questions: transcription + question each
+                self.assertEqual(self.voice(self.a, *student).status_code, 200)
+                self.assertEqual(self.ask(self.a, *student).status_code, 200)
+            # At the limit: a third voice question is refused before its transcription
+            self.assert_busy(self.voice(self.a, *student))
+            self.assert_busy(self.ask(self.a, *student))
+
+    def test_behind_caddy_the_real_address_is_counted(self):
+        """As in Docker: Uvicorn with --proxy-headers --forwarded-allow-ips "*", the request
+        coming from Caddy's container address with X-Forwarded-For set by Caddy."""
+        self.conn.execute("UPDATE plans SET requests_per_minute = 100 WHERE key = %s", (PLAN,))
+        behind_caddy = ProxyHeadersMiddleware(app, trusted_hosts="*")
+
+        def ask_through_caddy(real_ip: str):
+            client = TestClient(behind_caddy, base_url=f"http://{self.a.slug}.test:8000", client=("172.18.0.4", 41000))
+            return client.post("/chat", json={"conversation_id": self.a_conversation, "query": "hello"},
+                               headers={"X-Forwarded-For": real_ip, "X-Forwarded-Proto": "https"})
+
+        with mock.patch.object(config, "VISITOR_REQUESTS_PER_MINUTE", 1):
+            self.assertEqual(ask_through_caddy("203.0.113.50").status_code, 200)
+            self.assertEqual(ask_through_caddy("203.0.113.51").status_code, 200)  # another visitor, same proxy
+            self.assert_busy(ask_through_caddy("203.0.113.50"))
+        counted = {key[2] for key in limits._visitors if key[0] == self.a.id}
+        self.assertEqual(counted, {"203.0.113.50", "203.0.113.51"})  # never Caddy's 172.18.0.4
 
     def test_the_limits_reset_after_a_minute(self):
         for _ in range(3):

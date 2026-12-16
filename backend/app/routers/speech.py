@@ -25,7 +25,8 @@ async def transcribe_audio(body: TranscribeRequest, request: Request) -> Transcr
         raise HTTPException(400, f"The recording is larger than {config.MAX_AUDIO_MB} MB.")
     extension = EXTENSIONS.get(body.mime_type.split(";")[0].strip().lower(), "webm")
     try:
-        async with limits.chat_turn(request):  # a voice question counts like a typed one
+        # Checked and given a slot, but not counted: the question it becomes (/chat) is
+        async with limits.chat_turn(request, count=False):
             text, language = await run_in_threadpool(transcribe, audio, filename=f"question.{extension}")
     except HTTPException:
         raise
