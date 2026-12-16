@@ -35,7 +35,8 @@ def cors_options(app_env: str) -> dict:
     development also on 127.0.0.1 and any *.localhost subdomain (one per university)."""
     return {"allow_origins": [config.FRONTEND_ORIGIN],
             "allow_origin_regex": config.DEV_ORIGIN_REGEX if app_env == "development" else None,
-            "allow_methods": ["*"], "allow_headers": ["*"]}
+            "allow_methods": ["*"], "allow_headers": ["*"],
+            "expose_headers": ["Retry-After"]}  # the chat's "many questions right now" (app/limits.py)
 
 
 app = FastAPI(title="University assistants", lifespan=lifespan)

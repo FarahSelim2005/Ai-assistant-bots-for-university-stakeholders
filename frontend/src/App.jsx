@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { assistantsFor, audienceTitle, findAssistant, hasSkill, initials, tenant } from "./tenant.js";
-import { closeDocument, fileUrl, sendFeedback, sendMessage, startSession } from "./api.js";
+import { BUSY, closeDocument, fileUrl, sendFeedback, sendMessage, startSession } from "./api.js";
 import { PAGE_SIZES, pageSize, setPageSize } from "./pageSize.js";
 import CallScreen, { callSupported } from "./components/CallScreen.jsx";
 import DownloadIcon from "./components/DownloadIcon.jsx";
@@ -213,7 +213,13 @@ export default function App({ initialAgent }) {
       return data.answer;
     } catch (err) {
       // AbortError, or a request that was stopped meanwhile: the user pressed Stop
-      if (err.name !== "AbortError" && requestRef.current === request) setError(err.message);
+      if (err.name !== "AbortError" && requestRef.current === request) {
+        setError(err.message);
+        // Too many questions at this university right now: the question gets Retry, Edit and Copy
+        if (err.busy) {
+          setMessages((prev) => prev.map((m, i) => (i === prev.length - 1 && m.role === "user" ? { ...m, stopped: true, busy: true } : m)));
+        }
+      }
       return null;
     } finally {
       if (requestRef.current === request) {
@@ -370,7 +376,8 @@ export default function App({ initialAgent }) {
         </main>
 
         <footer className="tfoot">
-          {error && <p className="error">{error}</p>}
+          {/* BUSY ("many questions right now", HTTP 429) is a calm note, not an error */}
+          {error && <p className={error === BUSY ? "busy-note" : "error"} role={error === BUSY ? "status" : undefined}>{error}</p>}
           {attachments.length > 0 && (
             <div className="pending-files">
               {attachments.map((file, index) => (

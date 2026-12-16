@@ -70,7 +70,9 @@ button.tbtn.ghost:hover:not(:disabled) { background: #f6f6f7; filter: none; }
 
 /* Input bar */
 .tfoot { background: #fff; border-top: 1px solid #e3e4e7; }
-.tfoot > .error, .tfoot > .pending-files { margin: 10px 20px 0; max-width: none; }
+.tfoot > .error, .tfoot > .busy-note, .tfoot > .pending-files { margin: 10px 20px 0; max-width: none; }
+/* "Many questions right now, please try again in a few seconds" (HTTP 429): calm, not red */
+.tfoot > .busy-note { color: #555; background: #f3f4f6; border-radius: 10px; padding: 8px 12px; font-size: 14px; }
 /* The GIU chatbot's rounded bar (App.css .composer): "+" | text | mic | send (only with
    text) or stop (while answering) */
 .tfoot .composer { margin: 12px 20px 16px; max-width: none; }
@@ -126,7 +128,7 @@ button.tpreview-close:hover:not(:disabled) { background: #f6f6f7; }
   .msg { max-width: 92%; }
   .thead, .tbody { padding-left: 14px; padding-right: 14px; }
   .tfoot .composer { margin: 10px 12px 12px; }
-  .tfoot > .error, .tfoot > .pending-files { margin: 8px 14px 0; }
+  .tfoot > .error, .tfoot > .busy-note, .tfoot > .pending-files { margin: 8px 14px 0; }
   /* "Page size" in the Assistants menu */
   .tsize { display: flex; align-items: center; justify-content: space-between; font-size: 13px; color: #c3c6cc; }
   .tsize-buttons { display: flex; align-items: center; gap: 10px; }

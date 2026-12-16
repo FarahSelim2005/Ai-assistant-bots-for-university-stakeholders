@@ -406,7 +406,8 @@ function Plans({ call, plans, onChanged }) {
     try {
       await call(`/console/plans/${plan.key}`, { method: "PUT", body: {
         name: plan.name, price_egp: plan.price_egp ?? 0, trial_days: plan.trial_days || null, max_assistants: plan.max_assistants || null,
-        monthly_token_cap: plan.monthly_token_cap || null, public: plan.public, description: plan.description } });
+        monthly_token_cap: plan.monthly_token_cap || null, public: plan.public, description: plan.description,
+        requests_per_minute: plan.requests_per_minute || 1, parallel_requests: plan.parallel_requests || 1 } });
       setNotice(`${plan.name} saved. A new price applies from the next payment.`);
       onChanged();
     } catch (e) {
@@ -421,11 +422,13 @@ function Plans({ call, plans, onChanged }) {
       <div className="crow"><h3>Plans &amp; prices</h3></div>
       {notice && <p className="notice">{notice}</p>}
       {error && <p className="error">{error}</p>}
-      <p className="note">Prices are per month in EGP. "On sign-up page": offered at /signup. Empty limits mean no limit. A trial plan (with trial days) must be free.</p>
+      <p className="note">Prices are per month in EGP. "On sign-up page": offered at /signup. Empty limits mean no limit. A trial plan (with trial days) must be free.
+        Questions / minute and At once: chat requests (questions, voice, files, CVs) of one university, so one university's traffic
+        cannot slow down the others; more get "Many questions right now, please try again in a few seconds".</p>
       <div className="tablewrap">
         <table>
           <thead><tr><th>Plan</th><th className="num">Price (EGP)</th><th className="num">Trial days</th><th className="num">Assistants</th>
-            <th className="num">Tokens / month</th><th>On sign-up page</th><th>Description</th><th /></tr></thead>
+            <th className="num">Tokens / month</th><th className="num">Questions / minute</th><th className="num">At once</th><th>On sign-up page</th><th>Description</th><th /></tr></thead>
           <tbody>
             {rows.map((p) => (
               <tr key={p.key}>
@@ -439,6 +442,10 @@ function Plans({ call, plans, onChanged }) {
                            onChange={(e) => setRow(p.key, { max_assistants: whole(e.target.value) })} aria-label={`Assistants of ${p.name}`} /></td>
                 <td><input className="finput" type="number" min="1" value={p.monthly_token_cap ?? ""} style={{ width: 120 }} placeholder="no limit"
                            onChange={(e) => setRow(p.key, { monthly_token_cap: whole(e.target.value) })} aria-label={`Tokens of ${p.name}`} /></td>
+                <td><input className="finput" type="number" min="1" required value={p.requests_per_minute ?? ""} style={{ width: 80 }}
+                           onChange={(e) => setRow(p.key, { requests_per_minute: whole(e.target.value) })} aria-label={`Questions per minute of ${p.name}`} /></td>
+                <td><input className="finput" type="number" min="1" required value={p.parallel_requests ?? ""} style={{ width: 70 }}
+                           onChange={(e) => setRow(p.key, { parallel_requests: whole(e.target.value) })} aria-label={`Questions at once of ${p.name}`} /></td>
                 <td><input type="checkbox" checked={p.public} onChange={(e) => setRow(p.key, { public: e.target.checked })} aria-label={`${p.name} on the sign-up page`} /></td>
                 <td className="wrap"><input className="finput" value={p.description} onChange={(e) => setRow(p.key, { description: e.target.value })}
                                             aria-label={`Description of ${p.name}`} /></td>

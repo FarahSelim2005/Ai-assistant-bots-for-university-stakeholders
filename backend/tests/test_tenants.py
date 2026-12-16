@@ -22,7 +22,7 @@ from fastapi.testclient import TestClient
 from starlette.middleware.cors import CORSMiddleware
 
 import app.agents as registry
-from app import auth, config, db, main, tenants, usage
+from app import auth, config, db, limits, main, tenants, usage
 import app.agents.base as base
 from app.llm import client
 from app.agents import directory
@@ -281,12 +281,15 @@ class TestDatabaseCase(unittest.TestCase):
     def use_app_code(self):
         """The app's code runs on this test's connection (and transaction)."""
         shared = SharedConnection(self.conn)
-        for module in [tenants, retriever, chat, session, feedback, documents, admin, campus, ingest, registry, directory, auth]:
+        for module in [tenants, retriever, chat, session, feedback, documents, admin, campus, ingest, registry, directory, auth,
+                       limits]:
             patch = mock.patch.object(module, "get_connection", shared)
             patch.start()
             self.addCleanup(patch.stop)
         tenants._by_host.clear()
         self.addCleanup(tenants._by_host.clear)
+        limits.reset()  # request counters and cached plan limits start empty in every test
+        self.addCleanup(limits.reset)
 
     def client(self, tenant: tenants.Tenant, role: str | None = None) -> TestClient:
         """A client on the tenant's host (the real host lookup in tenant_domains), logged in

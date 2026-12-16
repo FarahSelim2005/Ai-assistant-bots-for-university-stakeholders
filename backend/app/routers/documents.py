@@ -19,7 +19,7 @@ from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.responses import FileResponse, HTMLResponse
 from starlette.concurrency import run_in_threadpool
 
-from app import config, tenants, usage
+from app import config, limits, tenants, usage
 from app.agents import load_agent
 from app.db import get_connection
 from app.documents import storage
@@ -36,8 +36,9 @@ STOPPED_BY_USER = 499  # the user pressed Stop: nothing is saved (same as /chat)
 
 @router.post("/documents/edit", response_model=DocumentEditResponse)
 async def edit(body: DocumentEditRequest, request: Request):
-    agent = await run_in_threadpool(require_conversation, body.conversation_id)
-    result, info = await run_in_threadpool(run_edit, body, agent)
+    async with limits.chat_turn(request):  # fair use of the model API keys, as /chat
+        agent = await run_in_threadpool(require_conversation, body.conversation_id)
+        result, info = await run_in_threadpool(run_edit, body, agent)
     if await request.is_disconnected():
         return Response(status_code=STOPPED_BY_USER)
     saved = await run_in_threadpool(storage.save_version, body.conversation_id, result.data, result.extension)

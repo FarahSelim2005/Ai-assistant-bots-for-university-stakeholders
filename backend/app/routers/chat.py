@@ -27,7 +27,7 @@ import httpx
 from fastapi import APIRouter, HTTPException, Request, Response
 from starlette.concurrency import run_in_threadpool
 
-from app import config, tenants, usage
+from app import config, limits, tenants, usage
 from app.agents import load_agent
 from app.agents.base import AgentResponse
 from app.attachments import combine_attachments, read_attachment
@@ -88,7 +88,9 @@ def building_name(code: str) -> str:
 async def chat(body: ChatRequest, request: Request):
     # The work itself is slow, blocking code (database, model calls), so it runs in a
     # worker thread; meanwhile this function can notice when the user pressed "Stop".
-    outcome = await run_in_threadpool(answer_question, body)
+    # limits.chat_turn: the university's and the visitor's fair share of the model API keys.
+    async with limits.chat_turn(request):
+        outcome = await run_in_threadpool(answer_question, body)
     if await request.is_disconnected():
         return Response(status_code=STOPPED_BY_USER)
     result = outcome.response

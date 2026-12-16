@@ -613,7 +613,8 @@ subscription and are never paused.
   **Payment succeeds** / **Payment fails** (test mode: a month passes and the renewal is paid
   or fails), **Extend trial 7 days**, and the latest billing events.
 - **Console → Plans & prices**: name, price (EGP a month), trial days, assistants, tokens a
-  month, shown on the sign-up page or not. A new price applies from the next payment.
+  month, questions a minute and at once (see *Fair use: limits per university*), shown on the
+  sign-up page or not. A new price applies from the next payment.
 
 **Email**: `app/mail.py` sends with Python's `smtplib`, set up by `SMTP_HOST`, `SMTP_PORT`
 (465 = SSL, otherwise STARTTLS), `SMTP_USER`, `SMTP_PASSWORD` and `SMTP_FROM` in `.env`. With
@@ -684,6 +685,40 @@ SERVER_PUBLIC_IP=<the server's public IPv4, the address PLATFORM_DOMAIN points t
 
 (several addresses may be separated by commas; without it the check uses the addresses of
 `<slug>.<PLATFORM_DOMAIN>`).
+
+## Fair use: limits per university
+
+All universities share the same model API keys, so one university's heavy traffic must not slow
+down the others (`app/limits.py`). Only **chat requests** count: questions (`/chat`), voice
+(`/transcribe`) and document edits (`/documents/edit`), which include files and CVs. Page loads,
+starting a chat and the admin pages do not.
+
+| Plan | Questions / minute | At once |
+|---|---|---|
+| Free trial | 20 | 2 |
+| Standard | 60 | 4 |
+| Campus | 200 | 8 |
+| Unlimited (GIU) | 600 | 16 |
+
+- **At once** (most important): a university's chat requests being answered at the same time.
+  One more waits up to 10 s for a free slot (without holding a server thread), then gets 429.
+- **Questions / minute**: a university's chat requests in any 60 seconds. One more gets 429 with
+  `Retry-After` (the seconds until one fits again), and no model is called.
+- **Per visitor**: at most `VISITOR_REQUESTS_PER_MINUTE` (default 10, in `backend/.env`; 0 turns
+  it off) chat requests from one IP address to one university a minute, so one visitor or bot
+  cannot use up the university's limit. Behind Caddy the real address comes from
+  `X-Forwarded-For` (Uvicorn's `--proxy-headers`). A voice question counts twice: once for
+  the transcription and once for the question.
+- A request turned away by a per-minute limit is not counted, so waiting is enough.
+- Both university limits are stored with the plan (migration `014_plan_rate_limits.sql`) and
+  changed in the console's **Plans & prices** (they apply at once).
+- The chat shows "Many questions right now, please try again in a few seconds" as a calm note
+  (not a red error), and the question gets Retry, Edit and Copy. In a voice call it is spoken.
+  Other 429s (a paused subscription, the monthly cap) keep their own text: the busy one is
+  known by its `Retry-After` header (which CORS exposes to the browser).
+- The counters are kept in the backend's memory. That is right for the Docker setup, which runs
+  one Uvicorn process (`backend/Dockerfile`: no `--workers`). With several processes or servers
+  each would count on its own, and the counters would need a shared store (for example Redis).
 
 ## Assistants
 
@@ -970,6 +1005,7 @@ backend/
     universities.py      making a university (console wizard and sign-up) and deleting one
     university_backup.py export and restore of one university (rows and documents, one zip file)
     domains.py           a university's own domain: allowed names, the DNS check
+    limits.py            fair use of the model API keys: chat requests per minute and at once, per university and visitor
     mail.py              email with smtplib (or the backend's log without SMTP_HOST)
     billing/             providers.py (payment provider interface, the simulated provider), service.py (subscriptions)
     schemas.py           request/response models
@@ -991,6 +1027,7 @@ backend/
     test_billing.py      sign-up, email codes, payments, renewals, grace, pause, cancel, review (needs TEST_DB_NAME)
     test_university_backup.py  export and restore of one university (needs TEST_DB_NAME)
     test_domains.py      own domains: DNS check, certificates and chat only when verified (needs TEST_DB_NAME)
+    test_limits.py       fair-use limits: per university, per visitor, after a minute, at once (needs TEST_DB_NAME)
   migrations/            numbered SQL files (000_base.sql, 001_tenants.sql, ...)
   scripts/
     migrate.py           apply the pending migrations

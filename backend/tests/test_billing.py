@@ -16,7 +16,7 @@ import uuid
 from pathlib import Path
 from unittest import mock
 
-from app import auth, backup, config, db, university_backup, usage
+from app import auth, backup, config, db, limits, university_backup, usage
 from app.billing import providers, service
 from app.routers import billing, console, signup
 from tests.test_tenants import SharedConnection, TestDatabaseCase, client_for
@@ -244,6 +244,16 @@ class SignupAndBilling(TestDatabaseCase):
         self.assertNotIn("unlimited", plans)  # GIU's plan is not offered publicly
         self.assertEqual(self.web.put("/console/plans/free", json={"price_egp": 100}).status_code, 400)  # a trial is free
         self.assertEqual(self.web.put("/console/plans/gold", json={"price_egp": 1}).status_code, 404)
+        # Fair-use limits (migration 014): per plan, changed here, used by the chat at once
+        console_plans = {p["key"]: p for p in self.web.get("/console/plans").json()}
+        self.assertEqual({k: (p["requests_per_minute"], p["parallel_requests"]) for k, p in console_plans.items()
+                          if k in ("free", "standard", "campus", "unlimited")},
+                         {"free": (20, 2), "standard": (60, 4), "campus": (200, 8), "unlimited": (600, 16)})
+        self.assertEqual(limits.plan_limits("standard"), (60, 4))  # now cached
+        self.assertEqual(self.web.put("/console/plans/standard", json={"requests_per_minute": 90, "parallel_requests": 6}).status_code, 200)
+        self.assertEqual(limits.plan_limits("standard"), (90, 6))
+        for bad in ({"requests_per_minute": 0}, {"parallel_requests": None}):
+            self.assertIn(self.web.put("/console/plans/standard", json=bad).status_code, (400, 422), bad)
         self.signup_id = signup_id = self.verified("free")
         self.web.post(f"/signup/{signup_id}/subscribe", json=self.draft())
         self.month("succeeds")

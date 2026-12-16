@@ -122,6 +122,11 @@ PLATFORM_HOSTS = {CONSOLE_HOST, SIGNUP_HOST} | ({PLATFORM_DOMAIN} if PLATFORM_DO
 SERVER_PUBLIC_IPS = [ip.strip() for ip in os.getenv("SERVER_PUBLIC_IP", "").split(",") if ip.strip()]
 MAX_CUSTOM_DOMAINS = 5  # per university
 
+# Fair use of the shared model API keys (app/limits.py). Per university the plan decides
+# (plans.requests_per_minute and parallel_requests, console: Plans & prices); per visitor:
+VISITOR_REQUESTS_PER_MINUTE = int(os.getenv("VISITOR_REQUESTS_PER_MINUTE", "10"))  # one IP within one university; 0: no limit
+CHAT_SLOT_WAIT_SECONDS = 10  # a request over the university's parallel limit waits this long, then 429
+
 
 def site_url(host: str) -> str:
     return SITE_URL.replace("{host}", host)

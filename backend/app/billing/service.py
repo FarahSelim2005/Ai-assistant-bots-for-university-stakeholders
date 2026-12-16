@@ -56,13 +56,15 @@ def require_review(conn) -> bool:
 
 # ---------------------------------------------------------------- plans
 
-PLAN_COLUMNS = "key, name, price_egp, trial_days, monthly_token_cap, max_assistants, public, description"
+PLAN_COLUMNS = ("key, name, price_egp, trial_days, monthly_token_cap, max_assistants, public, description, "
+                "requests_per_minute, parallel_requests")
 
 
 def plan_out(row) -> dict:
-    key, name, price, trial_days, cap, most, public, description = row
+    key, name, price, trial_days, cap, most, public, description, per_minute, parallel = row
     return {"key": key, "name": name, "price_egp": price, "trial_days": trial_days, "monthly_token_cap": cap,
-            "max_assistants": most, "public": public, "description": description}
+            "max_assistants": most, "public": public, "description": description,
+            "requests_per_minute": per_minute, "parallel_requests": parallel}
 
 
 def plans(conn, public_only: bool = False) -> list[dict]:

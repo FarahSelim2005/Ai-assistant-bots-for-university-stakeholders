@@ -62,7 +62,7 @@ export default function Message({ message, onRate, onResend, onOpenFile, busy })
         {/* A stopped question: send it again, change it, or copy it */}
         {message.stopped && !editing && (
           <div className="message-actions">
-            <span className="muted">Stopped</span>
+            <span className="muted">{message.busy ? "Not answered yet" : "Stopped"}</span>
             <button type="button" onClick={() => onResend(message.content)} disabled={busy} title="Retry" aria-label="Retry">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.34-5.66M20 4v5h-5" /></svg>
             </button>

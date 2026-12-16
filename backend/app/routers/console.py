@@ -15,7 +15,8 @@ DELETE /console/universities/{id} {confirm: "<subdomain>"}: delete it for good (
                                   university's own export first, both in BACKUP_DIR)
 GET  /console/universities/{id}/export   the university's export (.zip): its rows and documents, for
                                   scripts.restore_university
-PUT  /console/plans/{key}          {name?, price_egp?, monthly_token_cap?, max_assistants?, trial_days?, public?, description?}
+PUT  /console/plans/{key}          {name?, price_egp?, monthly_token_cap?, max_assistants?, trial_days?, public?, description?,
+                                     requests_per_minute?, parallel_requests?}
 GET  /console/settings             {require_review, payment_provider}
 PUT  /console/settings             {require_review}: new sign-ups wait for approval
 GET  /console/subscriptions        the signed-up universities' subscriptions and the latest billing events
@@ -36,7 +37,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Response
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
-from app import agents, auth, backup, config, tenants, universities, university_backup
+from app import agents, auth, backup, config, limits, tenants, universities, university_backup
 from app.auth import Session, platform_owner
 from app.billing import service
 from app.db import get_admin_connection
@@ -87,6 +88,9 @@ class PlanIn(BaseModel):
     trial_days: int | None = Field(default=None, gt=0, le=365)
     public: bool | None = None
     description: str | None = Field(default=None, max_length=300)
+    # Fair use of the model API keys (app/limits.py): chat requests a minute and at the same time
+    requests_per_minute: int | None = Field(default=None, gt=0, le=100_000)
+    parallel_requests: int | None = Field(default=None, gt=0, le=1000)
 
 
 class SettingsIn(BaseModel):
@@ -315,8 +319,9 @@ def change_plan(key: str, body: PlanIn, session: Session = Depends(platform_owne
     """Change a plan's name, price (EGP a month), caps, trial days, description or whether the
     public sign-up offers it. null caps mean "no limit". A new price applies from the next payment."""
     values = body.model_dump(exclude_unset=True)
-    if any(key_ in values and values[key_] is None for key_ in ("name", "price_egp", "public", "description")):
-        raise HTTPException(400, "Name, price, description and public cannot be empty.")
+    if any(key_ in values and values[key_] is None
+           for key_ in ("name", "price_egp", "public", "description", "requests_per_minute", "parallel_requests")):
+        raise HTTPException(400, "Name, price, description, public and the request limits cannot be empty.")
     if not values:
         return {"ok": True}
     with get_admin_connection() as conn:
@@ -326,6 +331,7 @@ def change_plan(key: str, body: PlanIn, session: Session = Depends(platform_owne
         if {**current, **values}["trial_days"] and {**current, **values}["price_egp"] > 0:
             raise HTTPException(400, "A trial plan must be free (price 0).")
         conn.execute(f"UPDATE plans SET {', '.join(f'{k} = %s' for k in values)} WHERE key = %s", (*values.values(), key))
+    limits.forget_plans()  # new request limits apply at once
     log.info("Console: %s changed plan %s (%s)", session.email, key, values)
     return {"ok": True}
 

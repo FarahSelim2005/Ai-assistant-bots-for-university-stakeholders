@@ -20,6 +20,10 @@ const NO_ANSWER = {
   en: "Sorry, I couldn't get an answer right now. Please try again in a moment.",
   ar: "آسف، مقدرتش أجيب إجابة دلوقتي. حاول تاني بعد شوية.",
 };
+const BUSY_ANSWER = { // too many questions at this university right now (HTTP 429)
+  en: "Many questions right now, please try again in a few seconds.",
+  ar: "فيه أسئلة كتير دلوقتي، حاول تاني بعد ثواني.",
+};
 const STATUS_TEXT = {
   listening: "Listening… speak in Arabic or English",
   understanding: "Understanding…",
@@ -229,8 +233,9 @@ export default function CallScreen({ onAsk, onHangUp, agentName = "Labs & Resear
       setStatus("thinking");
       const answer = await onAskRef.current(text); // the normal chat request
       if (activeRef.current) speak([answer || NO_ANSWER[languageRef.current] || NO_ANSWER.en]);
-    } catch {
-      if (activeRef.current) speak([NO_ANSWER[languageRef.current] || NO_ANSWER.en]);
+    } catch (err) {
+      const texts = err?.busy ? BUSY_ANSWER : NO_ANSWER;
+      if (activeRef.current) speak([texts[languageRef.current] || texts.en]);
     }
   }
 

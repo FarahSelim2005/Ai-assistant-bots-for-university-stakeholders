@@ -14,6 +14,10 @@ export function siteUrl(host) {
   return import.meta.env.VITE_PLATFORM_DOMAIN ? `https://${host}` : `http://${host}:5173`;
 }
 
+// The answer to a 429 with Retry-After: the university's or this visitor's fair-use limit
+// (backend app/limits.py). Other 429s (a paused subscription, the monthly cap) keep their text.
+export const BUSY = "Many questions right now, please try again in a few seconds.";
+
 // `signal` (optional) lets the caller cancel the request, e.g. the chat's Stop button.
 async function post(path, body, signal) {
   const response = await fetch(`${API_URL}${path}`, {
@@ -23,6 +27,11 @@ async function post(path, body, signal) {
     signal,
   });
   const data = await response.json().catch(() => ({}));
+  if (response.status === 429 && response.headers.get("Retry-After")) {
+    const error = new Error(BUSY);
+    error.busy = true;
+    throw error;
+  }
   if (!response.ok) {
     // FastAPI sends a string for our own errors and a list for validation errors.
     const detail = Array.isArray(data.detail) ? data.detail[0]?.msg : data.detail;

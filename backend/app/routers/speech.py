@@ -2,9 +2,10 @@
 import base64
 import binascii
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
+from starlette.concurrency import run_in_threadpool
 
-from app import config
+from app import config, limits
 from app.schemas import TranscribeRequest, TranscribeResponse
 from app.speech import transcribe
 
@@ -15,7 +16,7 @@ EXTENSIONS = {"audio/webm": "webm", "audio/ogg": "ogg", "audio/mp4": "m4a", "aud
 
 
 @router.post("/transcribe", response_model=TranscribeResponse)
-def transcribe_audio(body: TranscribeRequest) -> TranscribeResponse:
+async def transcribe_audio(body: TranscribeRequest, request: Request) -> TranscribeResponse:
     try:
         audio = base64.b64decode(body.audio_base64, validate=True)
     except binascii.Error:
@@ -24,7 +25,10 @@ def transcribe_audio(body: TranscribeRequest) -> TranscribeResponse:
         raise HTTPException(400, f"The recording is larger than {config.MAX_AUDIO_MB} MB.")
     extension = EXTENSIONS.get(body.mime_type.split(";")[0].strip().lower(), "webm")
     try:
-        text, language = transcribe(audio, filename=f"question.{extension}")
+        async with limits.chat_turn(request):  # a voice question counts like a typed one
+            text, language = await run_in_threadpool(transcribe, audio, filename=f"question.{extension}")
+    except HTTPException:
+        raise
     except Exception:  # e.g. an empty or damaged recording that cannot be decoded
         raise HTTPException(400, "The recording could not be understood. Please try again.")
     return TranscribeResponse(text=text, language=language)
