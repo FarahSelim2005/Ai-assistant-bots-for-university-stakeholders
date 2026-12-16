@@ -132,6 +132,42 @@ class Skills(unittest.TestCase):
             self.assertTrue(client.local_system_prompt().startswith("You are a DU university assistant."))
 
 
+class CampusNumbersAndLinks(unittest.TestCase):
+    """Buildings numbered like on a campus map, and Google Maps links read by the backend
+    (Google itself is stubbed: no request leaves the computer)."""
+
+    def test_number_codes_have_no_room_codes(self):
+        from app.campus import UniversityCampus
+        campus = UniversityCampus.of({"buildings": [{"code": "14", "name": "Library", "floors": 2},
+                                                    {"code": "B", "name": "Science", "floors": 3}], "places": []})
+        self.assertEqual(campus.buildings_asked("where is building 14?"), ["14"])
+        self.assertEqual([l.room for l in campus.find_locations("Opened in 14105 and 2025; see B204.")], ["B204"])
+
+    def test_google_maps_links(self):
+        from fastapi import HTTPException
+        from app.routers import campus
+        self.assertEqual(campus.link_location("https://maps.google.com/?q=30.0201,31.5003"), {"lat": 30.0201, "lng": 31.5003})
+        # A short link: its redirect leads to the place's pin
+        redirect = mock.Mock(is_redirect=True, headers={"location": "https://www.google.com/maps/place/Library/"
+                             "@30.019,31.499,17z/data=!4m6!3m5!8m2!3d30.0202!4d31.5004"})
+        with mock.patch.object(campus.httpx, "get", return_value=redirect) as get:
+            self.assertEqual(campus.link_location("https://maps.app.goo.gl/abc123"), {"lat": 30.0202, "lng": 31.5004})
+        self.assertEqual(get.call_count, 1)
+        # Only a place name: no coordinates are guessed
+        page = mock.Mock(is_redirect=False, headers={})
+        with mock.patch.object(campus.httpx, "get", return_value=page), self.assertRaises(HTTPException) as caught:
+            campus.link_location("https://www.google.com/maps/place/AUC+Library/data=!4m2!3m1!1s0x1:0x2")
+        self.assertEqual(caught.exception.status_code, 422)
+        # Never another website, also not through a redirect
+        with mock.patch.object(campus.httpx, "get") as get, self.assertRaises(HTTPException):
+            campus.link_location("https://google.evil.com/maps/abc")
+        get.assert_not_called()
+        away = mock.Mock(is_redirect=True, headers={"location": "http://169.254.169.254/latest/30.1,31.2"})
+        with mock.patch.object(campus.httpx, "get", return_value=away), self.assertRaises(HTTPException) as caught:
+            campus.link_location("https://maps.app.goo.gl/xyz")
+        self.assertEqual(caught.exception.status_code, 400)
+
+
 class ChatRouting(unittest.TestCase):
     """POST /chat's choice between answering, editing and CV rewriting follows the skills."""
 

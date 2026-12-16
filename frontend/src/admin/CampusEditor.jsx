@@ -9,11 +9,13 @@ import { request } from "./api.js";
 
 const MAX_IMAGE_BYTES = 3 * 1024 * 1024;
 
-// "30.0043, 31.7008", or a Google Maps link (".../@30.0043,31.7008,17z" or "!3d30.0043!4d31.7008")
+// "30.0043, 31.7008". A Google Maps link (also a short maps.app.goo.gl one) is read by the
+// backend when saving (GET /admin/campus/location), which follows it to the place's pin.
+const isLink = (text) => /^https?:\/\//i.test(text.trim());
 function parseLocation(text) {
   const t = text.trim();
   if (!t) return { lat: null, lng: null };
-  const match = t.match(/!3d(-?\d+(?:\.\d+)?)!4d(-?\d+(?:\.\d+)?)/) || t.match(/(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)/);
+  const match = t.match(/^(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)$/);
   if (!match) return null;
   const [lat, lng] = [Number(match[1]), Number(match[2])];
   return Math.abs(lat) <= 90 && Math.abs(lng) <= 180 ? { lat, lng } : null;
@@ -76,12 +78,40 @@ export default function CampusEditor({ call }) {
     setPlacing(null);
   }
 
+  // Google Maps links become "latitude, longitude" (shown in their boxes) before saving.
+  async function readLinks() {
+    const read = async (item, what) => {
+      if (!isLink(item.where ?? "")) return item;
+      try {
+        const { lat, lng } = await call((token) => request(`/admin/campus/location?link=${encodeURIComponent(item.where.trim())}`, { token }));
+        return { ...item, where: `${lat}, ${lng}` };
+      } catch (err) {
+        throw new Error(`The location of ${what}: ${err.message}`);
+      }
+    };
+    const readRows = {
+      buildings: await Promise.all(rows.buildings.map((b) => read(b, `Building ${b.code || "?"}`))),
+      places: await Promise.all(rows.places.map((p) => read(p, p.name || "a place"))),
+    };
+    setRows(readRows);
+    return readRows;
+  }
+
   async function save() {
     setError("");
     setNotice("");
+    let rows;
+    setBusy(true);
+    try {
+      rows = await readLinks();
+    } catch (err) {
+      setBusy(false);
+      return setError(err.message);
+    }
+    setBusy(false);
     const located = (item, what) => {
       const where = parseLocation(item.where ?? "");
-      if (where === null) throw new Error(`The location of ${what} is not "latitude, longitude" or a Google Maps link.`);
+      if (where === null) throw new Error(`The location of ${what} is not "latitude, longitude" (like 30.0193, 31.4997) or a Google Maps link.`);
       return where;
     };
     let body;
@@ -169,7 +199,9 @@ export default function CampusEditor({ call }) {
           </div>
         ))}
         <span><button type="button" className="ghost" onClick={() => add("buildings", { code: "", name: "", floors: 2, where: "", x: null, y: null })}>＋ Add building</button></span>
-        <span className="note">Floors: how many floors above the ground floor (0 = ground floor only).</span>
+        <span className="note">Code: letters (B) or the building's number on your campus map (14); room codes like B204
+          work with letter codes. Floors: how many floors above the ground floor (0 = ground floor only).
+          Location: any Google Maps link to the entrance, or its coordinates (30.0193, 31.4997).</span>
       </div>
 
       <div className="crows">

@@ -123,7 +123,9 @@ def buildings_asked(question: str, answer: str = "") -> list[str]:
 # GIU's campus above is fixed in code. Every other university draws its own in the admin
 # (tenants.campus, migration 011): buildings with a code ("B"), a name and a number of floors,
 # and outdoor places. Room codes follow one simple rule: the building's code, the floor
-# (0 = ground floor) and a two-digit number, e.g. B204 = Building B, 2nd floor.
+# (0 = ground floor) and a two-digit number, e.g. B204 = Building B, 2nd floor. Buildings with a
+# number as code (from the campus map: "14") have no room codes: "14105" or a year like 2025
+# could not be told apart from other numbers.
 
 def ordinal_floor(floor: int) -> str:
     if floor == 0:
@@ -141,8 +143,9 @@ class UniversityCampus:
         self.places = [Place(p["key"], p["name"], tuple(w.lower() for w in [p["name"], *p.get("words", [])] if w))
                        for p in campus.get("places", [])]
         codes = "|".join(sorted(map(re.escape, self.buildings), key=len, reverse=True)) or "(?!)"
-        self.room_pattern = re.compile(rf"(?<![A-Za-z0-9])({codes})(\d)(\d{{2}})(?![A-Za-z0-9])")
-        self.question_room_pattern = re.compile(rf"(?<![A-Za-z0-9])({codes})[\s-]?(\d)(\d{{2}})(?![A-Za-z0-9])",
+        lettered = "|".join(sorted((re.escape(c) for c in self.buildings if not c.isdigit()), key=len, reverse=True)) or "(?!)"
+        self.room_pattern = re.compile(rf"(?<![A-Za-z0-9])({lettered})(\d)(\d{{2}})(?![A-Za-z0-9])")
+        self.question_room_pattern = re.compile(rf"(?<![A-Za-z0-9])({lettered})[\s-]?(\d)(\d{{2}})(?![A-Za-z0-9])",
                                                 re.IGNORECASE)
         self.building_word = re.compile(rf"\b(?:building|bldg|block)\s*({codes})\b|(?:مبنى|مبني|المبنى|بلوك)\s*({codes})(?![\w])",
                                         re.IGNORECASE)
