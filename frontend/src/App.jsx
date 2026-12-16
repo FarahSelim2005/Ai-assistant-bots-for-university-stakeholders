@@ -3,6 +3,7 @@ import { assistantsFor, audienceTitle, findAssistant, hasSkill, initials, tenant
 import { closeDocument, fileUrl, sendFeedback, sendMessage, startSession } from "./api.js";
 import { PAGE_SIZES, pageSize, setPageSize } from "./pageSize.js";
 import CallScreen, { callSupported } from "./components/CallScreen.jsx";
+import DownloadIcon from "./components/DownloadIcon.jsx";
 import Message from "./components/Message.jsx";
 import StartScreen from "./components/StartScreen.jsx";
 import "./chat.css";
@@ -16,6 +17,9 @@ const MAX_FILES = 5; // files sent with one message (MAX_FILES in the backend's 
 const CV_QUESTION = "Please analyze my CV and suggest improvements.";
 // Questions that ask where a place is or how to get there, in English or Egyptian Arabic.
 const WHERE_QUESTION = /\b(where|location|located|direction|directions|how (do|can) i (get|go|reach|find))\b|فين|وين|اين|أين|مكان|اروح|أروح|اوصل|أوصل/i;
+
+// Wide enough for the chat and a file beside it (a narrower screen shows the file over the chat).
+const WIDE_SCREEN = "(min-width: 1100px)";
 
 export default function App({ initialAgent }) {
   const [userType, setUserType] = useState(null);
@@ -34,6 +38,7 @@ export default function App({ initialAgent }) {
   // { filename, download_name, url, view_url, version, token, word_url?, word_name? }.
   // Edit requests ("now make it shorter") change it; questions are answered as usual.
   const [activeDoc, setActiveDoc] = useState(null);
+  const [preview, setPreview] = useState(null);  // the file shown in the panel beside the chat
   const [withFile, setWithFile] = useState(false); // the current request involves a file
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -158,6 +163,7 @@ export default function App({ initialAgent }) {
   function stopEditing(deleteFiles = false) {
     if (activeDoc && deleteFiles) closeDocument(conversationId, activeDoc.token).catch(() => {});
     setActiveDoc(null);
+    setPreview(null);
   }
 
   // Sends a question and returns the answer text (or null), so the call screen can speak it.
@@ -182,6 +188,8 @@ export default function App({ initialAgent }) {
         word_url: data.file.word_url && fileUrl(data.file.word_url),
       };
       if (answerFile) setActiveDoc(answerFile);
+      // A new CV or edited file opens beside the chat by itself where there is room for both
+      if (answerFile && window.matchMedia(WIDE_SCREEN).matches) setPreview(answerFile);
       setMessages((prev) => [
         ...prev,
         {
@@ -272,7 +280,7 @@ export default function App({ initialAgent }) {
   const university = tenant();
   const visible = assistantsFor(userType);
   return (
-    <div className="tapp">
+    <div className={preview ? "tapp previewing" : "tapp"}>
       {/* On phones only the logo row shows; "Assistants" opens the rest (the list, who is chatting) */}
       <aside className={sideOpen ? "tside open" : "tside"}>
         <div className="tbrand">
@@ -343,7 +351,7 @@ export default function App({ initialAgent }) {
             )}
             {messages.map((message, index) => (
               <Message key={index} message={message} onRate={handleRate} busy={loading}
-                       onResend={(query) => resend(index, query)} />
+                       onResend={(query) => resend(index, query)} onOpenFile={setPreview} />
             ))}
             {loading && (
               <div className="mrow">
@@ -363,17 +371,6 @@ export default function App({ initialAgent }) {
 
         <footer className="tfoot">
           {error && <p className="error">{error}</p>}
-          {activeDoc && (
-            <div className="doc-bar">
-              <span className="doc-bar-text">
-                📝 <b>{activeDoc.download_name}</b>
-                <span className="muted"> · ask for more changes, e.g. "make it shorter"</span>
-              </span>
-              <a className="doc-view" href={activeDoc.view_url} target="_blank" rel="noreferrer">View</a>
-              <button type="button" className="secondary" onClick={() => stopEditing()} disabled={loading}
-                      title="Stop working on this document">Close</button>
-            </div>
-          )}
           {attachments.length > 0 && (
             <div className="pending-files">
               {attachments.map((file, index) => (
@@ -426,6 +423,7 @@ export default function App({ initialAgent }) {
               }}
               placeholder={attachments.length
                 ? `Ask about your file${attachments.length > 1 ? "s" : ""}, or say what to change (e.g. "restructure my CV")...`
+                : activeDoc ? 'Ask for changes to your file, e.g. "make it shorter"...'
                 : agent.placeholder || `Ask ${agent.name} anything…`}
               aria-label="Your message"
               maxLength={6000}
@@ -454,6 +452,20 @@ export default function App({ initialAgent }) {
           </form>
         </footer>
       </div>
+
+      {/* The file of the last answer (a restructured CV, an edited document) beside the chat */}
+      {preview && (
+        <aside className="tpreview" aria-label={`Preview of ${preview.download_name}`}>
+          <div className="tpreview-bar">
+            <b title={preview.download_name}>{preview.download_name}</b>
+            <a className="tbtn icon" href={preview.url} download={preview.download_name}
+               aria-label={`Download ${preview.download_name}`} title="Download"><DownloadIcon /></a>
+            <button type="button" className="tpreview-close" onClick={() => setPreview(null)}
+                    aria-label="Close the preview" title="Close">×</button>
+          </div>
+          <iframe key={preview.view_url} src={preview.view_url} title={preview.download_name} />
+        </aside>
+      )}
     </div>
   );
 }
