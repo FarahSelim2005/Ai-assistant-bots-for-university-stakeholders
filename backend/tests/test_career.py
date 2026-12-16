@@ -311,6 +311,17 @@ class AnalysisCheck(unittest.TestCase):
         self.assertIn("- Summary: describes you, but does not say which role you want.", checked)
         self.assertIn("- Experience: some roles have no description yet.", checked)  # the Cashier role
 
+    def test_analysis_written_when_the_model_wrote_none(self):
+        # Only the CV came back: the whole analysis is written from it
+        from app.documents.cv_analysis import check_analysis, empty_analysis
+        checked = check_analysis(empty_analysis("en"), NO_LINKEDIN_CV).splitlines()
+        self.assertEqual(checked[:3], ["CV ANALYSIS", "Rating: 5/10 - Needs work", "Target length: 1 page (student / fresh graduate)"])
+        self.assertEqual(checked[4:7], ["Strengths:", "- Education with clear dates.", ""])
+        self.assertIn("Section by section:", checked)
+        arabic = check_analysis(empty_analysis("ar"), ARABIC_CV)
+        self.assertTrue(arabic.startswith("تحليل الـ CV\nالتقييم:"))
+        self.assertIn("نقاط القوة:", arabic)
+
     def test_arabic_cv_notes_and_strengths(self):
         from app.documents.cv_analysis import check_analysis
         analysis = "\n".join(["تحليل الـ CV", "التقييم: 9/10 - ممتاز", "ما غيرته:",

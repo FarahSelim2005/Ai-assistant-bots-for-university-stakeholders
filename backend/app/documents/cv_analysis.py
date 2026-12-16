@@ -839,6 +839,16 @@ def fit_to_length(cv: str, analysis: str) -> tuple[str, str, bytes]:
     return cv, check_length("\n".join(lines), pages(pdf)), pdf
 
 
+ANALYSIS_LABEL = {"en": "CV ANALYSIS", "ar": "تحليل الـ CV"}
+TARGET_LABEL = {"en": "Target length:", "ar": "الطول المناسب:"}
+
+
+def empty_analysis(language: str) -> str:
+    """The start of an analysis for a model answer with none: check_analysis then adds the
+    rating, the target length and the lists (add_missing_lists), all from the CV."""
+    return f"{ANALYSIS_LABEL[language]}\n{TARGET_LABEL[language]} -"
+
+
 def add_missing_lists(lines: list[str], cv: str, language: str, role_stated: bool, many_skills: bool,
                       has_job: bool) -> list[str]:
     """When the model stopped before its lists (after "What I changed", with no Strengths, Most
@@ -850,6 +860,8 @@ def add_missing_lists(lines: list[str], cv: str, language: str, role_stated: boo
         return lines
     _, sections = cv_sections(cv)
     full = {name.split(" (")[0] for name, points in rubric(cv) if points >= 1}
+    if NO_DETAILS in cv:
+        full.discard("experience")  # not "what you did in each role" when a role has no bullets
     strengths = [text[language] for name, text in CV_STRENGTHS.items() if name in full][:4] or [NO_STRENGTHS[language]]
     advice = [ADD_NUMBERS[language]] if has_job and not numbers_in_bullets(sections) else []
     summary = (SUMMARY_DONE if role_stated else SUMMARY_NO_ROLE) if real(sections.get("summary", [])) else NO_SUMMARY

@@ -18,7 +18,7 @@ from app import config
 from app.agents.base import AgentResponse
 from app.agents.configured import ConfiguredAgent
 from app.attachments import Attachment
-from app.documents.cv_analysis import (check_analysis, clean_role_line, condense_old_roles, restore_degrees,
+from app.documents.cv_analysis import (check_analysis, clean_role_line, condense_old_roles, empty_analysis, restore_degrees,
                                        sort_roles, state_target_role, strip_model_tags)
 from app.documents.cv_file import split_cv
 from app.llm.client import chat_with_backup
@@ -221,8 +221,9 @@ class CvAgent(ConfiguredAgent):
         cv = state_target_role(sort_roles(clean_role_line(cv)))  # title-only role line; jobs newest first
         cv, condensed = condense_old_roles(cv)  # roles that ended 10+ years ago: their main bullet
         cv, degrees_added = restore_degrees(cv, attachment.text)  # degrees the model dropped
-        if not analysis:
-            return cv
+        if not analysis:  # the model wrote only the CV: the whole analysis is written from it
+            log.warning("CV rewrite: the model wrote no CV ANALYSIS; written from the CV")
+            analysis = empty_analysis("ar" if ARABIC_LETTERS.search(question) else "en")
         # The analysis must match the checked CV: no strengths it doesn't have, and its rating
         return f"{cv}\n\n{check_analysis(analysis, cv, condensed, attachment.text, degrees_added)}"
 
