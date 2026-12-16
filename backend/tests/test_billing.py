@@ -19,18 +19,21 @@ from unittest import mock
 from app import auth, backup, config, db, limits, university_backup, usage
 from app.billing import providers, service
 from app.routers import billing, console, signup
-from tests.test_tenants import SharedConnection, TestDatabaseCase, client_for
+from tests.test_tenants import RoleConnection, SharedConnection, TestDatabaseCase, client_for
 
 
 class SignupAndBilling(TestDatabaseCase):
     def setUp(self):
         super().setUp()
         self.use_app_code()
-        shared = SharedConnection(self.conn)
-        for module in (service, signup, billing, console, auth):
-            patch = mock.patch.object(module, "get_admin_connection", lambda *args, **kwargs: shared())
+        shared, platform = SharedConnection(self.conn), RoleConnection(self.conn, "giu_platform")
+        for module in (service, signup, billing, console, auth):  # as giu_platform, with its privileges only
+            patch = mock.patch.object(module, "get_platform_connection", platform)
             patch.start()
             self.addCleanup(patch.stop)
+        patch = mock.patch.object(console, "get_admin_connection", lambda *args, **kwargs: shared())  # Delete, backup
+        patch.start()
+        self.addCleanup(patch.stop)
         patch = mock.patch.object(usage, "get_connection", shared)
         patch.start()
         self.addCleanup(patch.stop)

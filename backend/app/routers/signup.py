@@ -17,7 +17,7 @@ university per email domain, so one trial per domain; reserved and taken address
 at most SIGNUPS_PER_IP_PER_HOUR sign-ups from one address. The sign-up id (random) is what
 the browser keeps; whoever has it can continue that sign-up.
 
-These routes work on any host and use the owner's connection (platform tables).
+These routes work on any host and use giu_platform (get_platform_connection, migration 015).
 """
 import hashlib
 import logging
@@ -31,7 +31,7 @@ from pydantic import BaseModel, Field
 
 from app import auth, config, mail, tenants, universities
 from app.billing import service
-from app.db import get_admin_connection
+from app.db import get_platform_connection
 
 router = APIRouter(prefix="/signup")
 log = logging.getLogger("uvicorn.error")
@@ -117,7 +117,7 @@ def send_code(conn, signup_id, email: str) -> None:
 
 @router.get("/plans")
 def public_plans():
-    with get_admin_connection() as conn:
+    with get_platform_connection() as conn:
         plans = service.plans(conn, public_only=True)
         templates = conn.execute("SELECT key, name, summary FROM agent_templates ORDER BY position").fetchall()
     test_mode = config.PAYMENT_PROVIDER == "simulated" or "test" in config.PAYMOB_SECRET_KEY.split("_")  # egy_sk_test_...
@@ -127,7 +127,7 @@ def public_plans():
 
 @router.get("/address/{slug}")
 def address(slug: str):
-    with get_admin_connection() as conn:
+    with get_platform_connection() as conn:
         problem = universities.address_problem(conn, slug.strip().lower())
     return {"available": problem is None, "problem": problem, "host": universities.default_host(slug.strip().lower())}
 
@@ -144,7 +144,7 @@ def start(body: StartIn, request: Request):
     if problem:
         raise HTTPException(400, problem)
     client_ip = request.client.host if request.client else ""
-    with get_admin_connection() as conn:
+    with get_platform_connection() as conn:
         chosen = service.plan(conn, body.plan)
         if chosen is None or not chosen["public"]:
             raise HTTPException(400, "Choose one of the plans.")
@@ -168,7 +168,7 @@ def start(body: StartIn, request: Request):
 
 @router.post("/{signup_id}/code")
 def new_code(signup_id: str):
-    with get_admin_connection() as conn:
+    with get_platform_connection() as conn:
         row = signup_row(conn, signup_id, lock=True)
         if row[5]:
             return {"ok": True, "verified": True}
@@ -185,7 +185,7 @@ def new_code(signup_id: str):
 @router.post("/{signup_id}/verify")
 def verify(signup_id: str, body: CodeIn):
     code = re.sub(r"\s", "", body.code)
-    with get_admin_connection() as conn:
+    with get_platform_connection() as conn:
         row = signup_row(conn, signup_id, lock=True)
         if row[5]:
             return {"verified": True}
@@ -211,7 +211,7 @@ def verify(signup_id: str, body: CodeIn):
 @router.post("/{signup_id}/subscribe")
 def subscribe(signup_id: str, body: DraftIn):
     slug = body.slug.strip().lower()
-    with get_admin_connection() as conn:
+    with get_platform_connection() as conn:
         row = signup_row(conn, signup_id, lock=True)
         if row[6]:
             raise HTTPException(409, "This university is already made.")
@@ -249,7 +249,7 @@ def subscribe(signup_id: str, body: DraftIn):
 
 @router.get("/{signup_id}")
 def status(signup_id: str):
-    with get_admin_connection() as conn:
+    with get_platform_connection() as conn:
         row = signup_row(conn, signup_id)
         _, email, domain, person, plan_key, verified, tenant_id, draft, _, _, _ = row
         out = {"email": email, "domain": domain, "plan": plan_key, "verified": bool(verified),

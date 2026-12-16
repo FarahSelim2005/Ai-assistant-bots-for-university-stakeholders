@@ -17,6 +17,12 @@ DB_USER = os.getenv("DB_USER", "postgres")
 DB_PASSWORD = os.getenv("DB_PASSWORD", "")
 DB_ADMIN_USER = os.getenv("DB_ADMIN_USER", "") or DB_USER
 DB_ADMIN_PASSWORD = os.getenv("DB_ADMIN_PASSWORD", "") or (DB_PASSWORD if DB_ADMIN_USER == DB_USER else "")
+# The console, sign-up, billing and logins connect as giu_platform (migration 015): it makes
+# universities and reads plans, subscriptions and usage totals, but never documents or chats.
+# Its password is set with ALTER ROLE giu_platform PASSWORD '...'; there is no fallback to the
+# owner's login.
+DB_PLATFORM_USER = os.getenv("DB_PLATFORM_USER", "giu_platform")
+DB_PLATFORM_PASSWORD = os.getenv("DB_PLATFORM_PASSWORD", "")
 # A separate database for the tests that need PostgreSQL: they migrate it themselves (as
 # DB_ADMIN_USER) and are skipped when it is not set. Never the real database.
 TEST_DB_NAME = os.getenv("TEST_DB_NAME", "")

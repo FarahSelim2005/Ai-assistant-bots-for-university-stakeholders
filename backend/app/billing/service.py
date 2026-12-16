@@ -27,7 +27,7 @@ from psycopg.types.json import Jsonb
 from app import config, tenants, universities
 from app.billing import providers
 from app.billing.providers import Checkout, Event
-from app.db import get_admin_connection
+from app.db import get_platform_connection
 
 log = logging.getLogger("uvicorn.error")
 
@@ -141,7 +141,7 @@ def open_checkout(conn, purpose: str, plan_key: str, *, signup_id=None, tenant_i
 
 def checkout_out(checkout_id: str) -> dict:
     """What the payment page shows: plan, price, university, and where to go afterwards."""
-    with get_admin_connection() as conn:
+    with get_platform_connection() as conn:
         row = conn.execute("""
             SELECT c.id, c.purpose, c.plan_key, p.name, c.amount_egp, c.status, c.provider, c.signup_id,
                    coalesce(t.name, sg.draft->>'university'), coalesce(t.slug, sg.draft->>'slug')
@@ -160,7 +160,7 @@ def simulate_checkout(checkout_id: str, paid: bool) -> dict:
     """The test-mode page's "Pay" or "Fail payment": the simulated provider sends the event
     to our webhook handling, exactly as a real provider's call would arrive."""
     simulated = providers.get("simulated")
-    with get_admin_connection() as conn:
+    with get_platform_connection() as conn:
         row = conn.execute("SELECT provider, status FROM checkouts WHERE id = %s", (checkout_id,)).fetchone()
     if row is None:
         raise HTTPException(404, "This payment page does not exist.")
@@ -179,7 +179,7 @@ def simulate_checkout(checkout_id: str, paid: bool) -> dict:
 def receive_webhook(provider_name: str, body: bytes, headers) -> Event:
     """A provider's webhook call: checked by the provider, then applied once."""
     event = providers.get(provider_name).verify_webhook(body, headers)
-    with get_admin_connection() as conn:
+    with get_platform_connection() as conn:
         apply_event(conn, event)
     tenants._by_host.clear()  # a new or changed university is seen at once
     return event
@@ -285,7 +285,7 @@ def create_from_signup(conn, signup_id, subscription_ref: str | None = None) -> 
 
 def checkout_for_university(tenant_id, plan_key: str) -> str:
     """The admin's "Choose this plan" / "Pay now": a payment page for the plan."""
-    with get_admin_connection() as conn:
+    with get_platform_connection() as conn:
         current = subscription(conn, tenant_id)
         if current is None:
             raise HTTPException(400, "Your university's plan is managed by the platform. Please contact us to change it.")
@@ -305,7 +305,7 @@ def checkout_for_university(tenant_id, plan_key: str) -> str:
 
 def cancel(tenant_id) -> None:
     """Cancel: a paid month runs to its end, a trial ends now. Nothing is deleted."""
-    with get_admin_connection() as conn:
+    with get_platform_connection() as conn:
         row = conn.execute("SELECT status, provider, provider_subscription_id FROM subscriptions WHERE tenant_id = %s "
                            "FOR UPDATE", (tenant_id,)).fetchone()
         if row is None:
@@ -323,7 +323,7 @@ def cancel(tenant_id) -> None:
 
 def resume(tenant_id) -> None:
     """Undo a cancellation that has not ended yet."""
-    with get_admin_connection() as conn:
+    with get_platform_connection() as conn:
         changed = conn.execute("UPDATE subscriptions SET cancel_at_period_end = false, updated_at = now() "
                                "WHERE tenant_id = %s AND cancel_at_period_end AND status IN ('active', 'past_due')",
                                (tenant_id,)).rowcount
@@ -337,7 +337,7 @@ def simulate_month(tenant_id, payment_succeeds: bool) -> dict:
     """Test mode: a month passes for this subscription (its dates move a month back), then the
     provider renews it: a payment that succeeds or fails, sent through the webhook handling.
     A trial ends; a failed payment gives GRACE_DAYS; a month after that the chat is paused."""
-    with get_admin_connection() as conn:
+    with get_platform_connection() as conn:
         row = conn.execute("SELECT provider FROM subscriptions WHERE tenant_id = %s FOR UPDATE", (tenant_id,)).fetchone()
         if row is None:
             raise HTTPException(404, "This university has no subscription (it was added by hand).")
@@ -357,12 +357,12 @@ def simulate_month(tenant_id, payment_succeeds: bool) -> dict:
         body, headers = providers.get("simulated").signed_event(kind, subscription=ref)
         receive_webhook("simulated", body, headers)
         renewed = kind
-    with get_admin_connection() as conn:
+    with get_platform_connection() as conn:
         return {"renewal": renewed, "subscription": subscription(conn, tenant_id)}
 
 
 def extend_trial(tenant_id, days: int) -> None:
-    with get_admin_connection() as conn:
+    with get_platform_connection() as conn:
         changed = conn.execute(f"""
             UPDATE subscriptions s SET trial_ends_at = greatest(s.trial_ends_at, now()) + make_interval(days => %s),
                    status = 'trialing', updated_at = now()
@@ -375,7 +375,7 @@ def extend_trial(tenant_id, days: int) -> None:
 
 
 def all_subscriptions() -> dict:
-    with get_admin_connection() as conn:
+    with get_platform_connection() as conn:
         settle(conn)
         rows = conn.execute("""
             SELECT t.id, t.name, t.slug, t.status, s.plan_key, p.name, p.price_egp, s.status, s.trial_ends_at,

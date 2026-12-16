@@ -3,13 +3,16 @@ database (TEST_DB_NAME; skipped without it). DNS is stubbed: no lookup leaves th
 
 An unverified domain gets no certificate (Caddy's /tls-check) and opens no chat; once its DNS
 points to the server it is verified and opens the right university; another university cannot
-add, check or remove it.
+add, check or remove it. The routes and the host lookup run as giu_app, so row-level security
+(migration 015) is what keeps a university to its own domains, also at the database level.
 """
 from unittest import mock
 
-from app import config, domains
+import psycopg
+
+from app import config, db, domains, tenants
 from app.routers import domains as domain_routes
-from tests.test_tenants import SharedConnection, TestDatabaseCase, client_for
+from tests.test_tenants import RoleConnection, TestDatabaseCase, client_for
 
 SERVER_IP = "203.0.113.10"
 DOMAIN = "chat.a-university.edu"
@@ -19,9 +22,9 @@ class OwnDomains(TestDatabaseCase):
     def setUp(self):
         super().setUp()
         self.use_app_code()
-        shared = SharedConnection(self.conn)
+        app_role = RoleConnection(self.conn, "giu_app")  # the routes' and the host lookup's role
         self.dns = {}  # host -> its addresses
-        for target, name, value in [(domain_routes, "get_admin_connection", lambda *a, **k: shared()),
+        for target, name, value in [(domain_routes, "get_connection", app_role), (tenants, "get_connection", app_role),
                                     (domains, "addresses", lambda host: set(self.dns.get(host, ()))),
                                     (config, "SERVER_PUBLIC_IPS", [SERVER_IP]),
                                     (config, "PLATFORM_DOMAIN", "unibots.example.org")]:
@@ -101,3 +104,31 @@ class OwnDomains(TestDatabaseCase):
         # Admins only
         self.assertEqual(client_for(f"{self.a.slug}.test:8000").get("/admin/domains").status_code, 401)
         self.assertEqual(self.client(self.a, "editor").post("/admin/domains", json={"host": DOMAIN}).status_code, 403)
+
+    def test_the_database_keeps_a_university_to_its_own_domains(self):
+        """As giu_app for university B, straight in SQL (not through the routes): A's domain is
+        invisible, cannot be verified or deleted, and B cannot add a verified one of its own."""
+        self.assertEqual(self.admin_a.post("/admin/domains", json={"host": DOMAIN}).status_code, 200)
+        app_role = RoleConnection(self.conn, "giu_app")
+        with app_role(self.b.id) as conn:
+            self.assertEqual(conn.execute("SELECT count(*) FROM tenant_domains WHERE host = %s", (DOMAIN,)).fetchone(), (0,))
+            self.assertEqual(conn.execute("SELECT DISTINCT tenant_id FROM tenant_domains").fetchall(), [(self.b.id,)])
+            self.assertEqual(conn.execute("UPDATE tenant_domains SET verified = true WHERE host = %s", (DOMAIN,)).rowcount, 0)
+            self.assertEqual(conn.execute("DELETE FROM tenant_domains WHERE host = %s", (DOMAIN,)).rowcount, 0)
+            self.assertEqual(conn.execute("DELETE FROM tenant_domains WHERE tenant_id = %s", (self.a.id,)).rowcount, 0)
+            # Only the true/false function says it is taken; the host lookup gives no other university's rows
+            self.assertEqual(conn.execute("SELECT domain_in_use(%s), domain_in_use('free.example.edu')", (DOMAIN,)).fetchone(),
+                             (True, False))
+            self.assertEqual(conn.execute("SELECT tenant_of_host(%s)", (f"{self.a.slug}.test",)).fetchone(), (self.a.id,))
+            self.assertIsNone(conn.execute("SELECT tenant_of_host(%s)", (DOMAIN,)).fetchone()[0])  # not verified
+        refused = [("INSERT INTO tenant_domains (host, tenant_id, custom, verified) VALUES ('x.b.edu', %s, true, true)", self.b.id),
+                   ("INSERT INTO tenant_domains (host, tenant_id, custom, verified) VALUES ('x.b.edu', %s, true, false)", self.a.id),
+                   ("INSERT INTO tenant_domains (host, tenant_id, is_primary, custom, verified) "
+                    "VALUES ('x.b.edu', %s, true, true, false)", self.b.id),
+                   ("UPDATE tenant_domains SET tenant_id = %s WHERE tenant_id = '" + str(self.b.id) + "'", self.a.id),
+                   ("UPDATE tenant_domains SET host = 'renamed.edu' WHERE tenant_id = %s", self.b.id)]
+        for sql, value in refused:  # verified by itself, for A, as a primary address, moved to A, renamed
+            with self.assertRaises(psycopg.Error, msg=sql), app_role(self.b.id) as conn:
+                conn.execute(sql, (value,))
+        db.set_tenant(self.conn, None)
+        self.assertEqual(self.rows("SELECT tenant_id, verified FROM tenant_domains WHERE host = %s", (DOMAIN,)), [(self.a.id, False)])

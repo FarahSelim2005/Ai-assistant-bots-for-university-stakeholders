@@ -10,6 +10,7 @@ Run from the backend folder:
     python -m unittest discover -s tests -v
 """
 import base64
+from contextlib import contextmanager
 import time
 import unittest
 import uuid
@@ -222,6 +223,43 @@ class SharedConnection:
         return False
 
 
+class RoleConnection(SharedConnection):
+    """SharedConnection that runs each `with` block as `role` (giu_platform, giu_app), with its
+    privileges and row-level security, inside a savepoint as the real connection's own
+    transaction: a refused statement fails the test's request, not the whole test."""
+
+    def __init__(self, conn, role: str):
+        super().__init__(conn)
+        self.role = role
+        self.stack = []
+
+    def __enter__(self):
+        previous = self.conn.execute("SELECT current_user").fetchone()[0]
+        transaction = self.conn.transaction()
+        transaction.__enter__()
+        self.conn.execute(f"SET LOCAL ROLE {self.role}")
+        self.stack.append((transaction, previous))
+        return self.conn
+
+    def __exit__(self, kind, error, trace):
+        transaction, previous = self.stack.pop()
+        if kind is None:
+            self.conn.execute(f'SET LOCAL ROLE "{previous}"')
+        return transaction.__exit__(kind, error, trace)  # a rolled-back savepoint also undoes the role
+
+
+@contextmanager
+def platform_login(tenant_id=None):
+    """get_platform_connection() on the test database: its own connection (committed and closed,
+    like the real one) logged in as the owner, then acting as giu_platform."""
+    conn = db.get_admin_connection(dbname=test_database())
+    with conn:
+        conn.execute("SET ROLE giu_platform")
+        if tenant_id is not None:
+            db.set_tenant(conn, tenant_id)
+        yield conn
+
+
 class TestDatabaseCase(unittest.TestCase):
     """One transaction on the test database, rolled back after the test, with two made-up
     tenants A and B, each with one assistant (made from the Labs & Research template) that has
@@ -233,8 +271,7 @@ class TestDatabaseCase(unittest.TestCase):
         self.addCleanup(self.conn.close)
         self.addCleanup(self.conn.rollback)
         # Logins (sessions, login tickets) go to the test database, never to DB_NAME
-        patch = mock.patch.object(auth, "get_admin_connection",
-                                  lambda *args, **kwargs: db.get_admin_connection(dbname=test_database()))
+        patch = mock.patch.object(auth, "get_platform_connection", platform_login)
         patch.start()
         self.addCleanup(patch.stop)
         suffix = uuid.uuid4().hex[:8]
@@ -413,10 +450,16 @@ class RowLevelSecurity(TestDatabaseCase):
                          [(False, False)])
         for sql in ["SELECT * FROM schema_migrations",
                     "INSERT INTO tenants (slug, name) VALUES ('evil', 'Evil')",
-                    "DELETE FROM tenant_domains",
+                    "UPDATE tenant_domains SET host = 'evil.example'",
                     "ALTER TABLE chunks DISABLE ROW LEVEL SECURITY"]:
             with self.assertRaises(psycopg.errors.InsufficientPrivilege, msg=sql), self.conn.transaction():
                 self.conn.execute(sql)
+        # Addresses (migration 015): a university may remove only the domains it added itself,
+        # never its platform address, and none of another university's
+        db.set_tenant(self.conn, self.a.id)
+        self.assertEqual(self.conn.execute("DELETE FROM tenant_domains").rowcount, 0)
+        db.set_tenant(self.conn, None)
+        self.assertEqual(self.conn.execute("DELETE FROM tenant_domains").rowcount, 0)
 
     def test_the_tenant_setting_ends_with_its_transaction(self):
         """get_connection's set_config(..., true) cannot leak into the next transaction."""
@@ -768,9 +811,10 @@ class PlatformConsole(TestDatabaseCase):
     def setUp(self):
         super().setUp()
         self.use_app_code()
-        shared = SharedConnection(self.conn)
-        for module in (console, auth):
-            patch = mock.patch.object(module, "get_admin_connection", lambda *args, **kwargs: shared())
+        shared, platform = SharedConnection(self.conn), RoleConnection(self.conn, "giu_platform")
+        for module, name, value in [(console, "get_platform_connection", platform), (auth, "get_platform_connection", platform),
+                                    (console, "get_admin_connection", lambda *args, **kwargs: shared())]:  # Delete, backup
+            patch = mock.patch.object(module, name, value)
             patch.start()
             self.addCleanup(patch.stop)
         patch = mock.patch.object(console.time, "sleep", lambda seconds: None)
@@ -912,11 +956,11 @@ class CrossTenantAdmin(TestDatabaseCase):
         from app.billing import service
         from app.routers import billing
         self.files = Path(tempfile.mkdtemp())
-        shared = SharedConnection(self.conn)
+        platform = RoleConnection(self.conn, "giu_platform")
         for target, name, value in [(config, "TENANTS_DATA_DIR", self.files), (admin, "ingest_file", lambda path, agent, audience: 1),
                                     (admin, "delete_chunks", lambda agent, name: None),
-                                    (service, "get_admin_connection", lambda *a, **k: shared()),
-                                    (billing, "get_admin_connection", lambda *a, **k: shared())]:
+                                    (service, "get_platform_connection", platform),
+                                    (billing, "get_platform_connection", platform)]:
             patch = mock.patch.object(target, name, value)
             patch.start()
             self.addCleanup(patch.stop)
@@ -944,7 +988,7 @@ class CrossTenantAdmin(TestDatabaseCase):
         self.conn.execute("RESET ROLE")
         self.conn.execute("INSERT INTO subscriptions (tenant_id, plan_key, status, provider, current_period_end) "
                           "VALUES (%s, 'standard', 'active', 'simulated', now() + interval '1 month')", (self.a.id,))
-        # The billing routes read with the owner's connection, filtered by the host's university
+        # The billing routes read as giu_platform, filtered by the host's university
         self.assertEqual(self.client(self.a, "tenant_admin").get("/admin/billing").json()["subscription"]["plan"], "standard")
         self.assertIsNone(self.client(self.b, "tenant_admin").get("/admin/billing").json()["subscription"])
         self.conn.execute("SET LOCAL ROLE giu_app")

@@ -117,9 +117,10 @@ def by_host(host: str) -> Tenant | None:
     if cached and cached[0] > now:
         return cached[1]
     with get_connection() as conn:
-        # Only verified hosts: a domain a university added opens nothing until its DNS points here
-        row = conn.execute(SELECT_TENANT + "JOIN tenant_domains d ON d.tenant_id = t.id WHERE d.host = %s AND d.verified",
-                           (host,)).fetchone()
+        # Only verified hosts: a domain a university added opens nothing until its DNS points here.
+        # tenant_of_host() (migration 015) returns just the id: giu_app sees only its own
+        # university's rows of tenant_domains.
+        row = conn.execute(SELECT_TENANT + "WHERE t.id = tenant_of_host(%s)", (host,)).fetchone()
     if len(_by_host) >= CACHE_MAX_HOSTS:
         _by_host.clear()
     _by_host[host] = (now + CACHE_SECONDS, Tenant(*row) if row else None)

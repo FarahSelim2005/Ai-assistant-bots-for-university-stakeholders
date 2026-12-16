@@ -3,7 +3,9 @@
 Roles: "tenant_admin" (everything of its university: assistants, documents, branding, users),
 "editor" (its university's documents) and "platform_owner" (the platform console, /console).
 University users log in on their university's host (the tenant of the request); platform
-owners have no university and are read with the owner connection, never by the app's role.
+owners have no university: the console login reads them through platform_owner_login(), as
+giu_platform (migration 015), never by the app's role. Sessions and login tickets are
+platform tables, also read and written as giu_platform.
 
 Passwords are stored as scrypt hashes (Python's standard library). A login gives a random
 token for the "Authorization: Bearer <token>" header. Logins are kept in the database
@@ -21,7 +23,7 @@ from dataclasses import dataclass
 from fastapi import Depends, Header, HTTPException
 
 from app import config, tenants
-from app.db import get_admin_connection, get_connection
+from app.db import get_platform_connection, get_connection
 
 TENANT_ROLES = ("tenant_admin", "editor")
 PLATFORM_OWNER = "platform_owner"
@@ -77,10 +79,9 @@ def log_in(email: str, password: str, console: bool = False) -> tuple[str, Sessi
     """A token and its session for a correct email and password, else None. University users
     log in on their university's host; platform owners on the console."""
     email = email.strip().lower()
-    if console:
-        with get_admin_connection() as conn:
-            row = conn.execute(f"SELECT {USER_COLUMNS} FROM users WHERE email = %s AND role = %s",
-                               (email, PLATFORM_OWNER)).fetchone()
+    if console:  # giu_platform reads no password hashes, except platform owners' through this function
+        with get_platform_connection() as conn:
+            row = conn.execute(f"SELECT {USER_COLUMNS} FROM platform_owner_login(%s)", (email,)).fetchone()
     else:
         tenant_id = tenants.current_id()
         with get_connection(tenant_id) as conn:
@@ -92,14 +93,14 @@ def log_in(email: str, password: str, console: bool = False) -> tuple[str, Sessi
     user_id, email, name, role, tenant_id, password_hash, active = row
     if not active or not check_password(password, password_hash):
         return None
-    with (get_admin_connection() if console else get_connection(tenant_id)) as conn:
+    with (get_platform_connection() if console else get_connection(tenant_id)) as conn:
         conn.execute("UPDATE users SET last_login_at = now() WHERE id = %s", (user_id,))
     return new_session(user_id, email, name, role, tenant_id)
 
 
 def store_session(token: str, session: Session) -> Session:
     """Keep a login in the database (also used by the tests to log a user in directly)."""
-    with get_admin_connection() as conn:
+    with get_platform_connection() as conn:
         conn.execute(
             "INSERT INTO sessions (token_hash, user_id, email, name, role, tenant_id, expires_at) "
             "VALUES (%s, %s, %s, %s, %s, %s, to_timestamp(%s)) ON CONFLICT (token_hash) DO UPDATE SET "
@@ -112,7 +113,7 @@ def store_session(token: str, session: Session) -> Session:
 
 
 def new_session(user_id, email: str, name: str, role: str, tenant_id) -> tuple[str, Session]:
-    with get_admin_connection() as conn:  # forget expired logins and tickets
+    with get_platform_connection() as conn:  # forget expired logins and tickets
         conn.execute("DELETE FROM sessions WHERE expires_at < now()")
         conn.execute("DELETE FROM login_tickets WHERE expires_at < now()")
     token = secrets.token_urlsafe(32)
@@ -128,7 +129,7 @@ TICKET_SECONDS = 600
 
 def issue_ticket(user_id: uuid.UUID, tenant_id: uuid.UUID) -> str:
     ticket = secrets.token_urlsafe(32)
-    with get_admin_connection() as conn:
+    with get_platform_connection() as conn:
         conn.execute("DELETE FROM login_tickets WHERE expires_at < now()")
         conn.execute("INSERT INTO login_tickets (ticket_hash, user_id, tenant_id, expires_at) "
                      "VALUES (%s, %s, %s, now() + %s * interval '1 second')",
@@ -138,7 +139,7 @@ def issue_ticket(user_id: uuid.UUID, tenant_id: uuid.UUID) -> str:
 
 def redeem_ticket(ticket: str) -> tuple[str, Session] | None:
     """A session for a valid ticket of this request's university (the ticket is used up)."""
-    with get_admin_connection() as conn:
+    with get_platform_connection() as conn:
         found = conn.execute("DELETE FROM login_tickets WHERE ticket_hash = %s "
                              "RETURNING user_id, tenant_id, expires_at > now()", (token_hash(ticket),)).fetchone()
     if found is None or not found[2] or found[1] != tenants.current_id():
@@ -153,20 +154,20 @@ def redeem_ticket(ticket: str) -> tuple[str, Session] | None:
 
 
 def log_out(token: str) -> None:
-    with get_admin_connection() as conn:
+    with get_platform_connection() as conn:
         conn.execute("DELETE FROM sessions WHERE token_hash = %s", (token_hash(token),))
 
 
 def log_out_user(user_id, keep: Session | None = None) -> None:
     """End every login of this user, except `keep` (the admin making the change)."""
-    with get_admin_connection() as conn:
+    with get_platform_connection() as conn:
         conn.execute("DELETE FROM sessions WHERE user_id = %s AND token_hash <> %s",
                      (user_id, keep.token_hash if keep else ""))
 
 
 def log_out_university(tenant_id) -> None:
     """End every login of this university's users (it was deleted)."""
-    with get_admin_connection() as conn:
+    with get_platform_connection() as conn:
         conn.execute("DELETE FROM sessions WHERE tenant_id = %s", (tenant_id,))
 
 
@@ -174,7 +175,7 @@ def session_of(authorization: str) -> Session | None:
     token = authorization.removeprefix("Bearer ").strip()
     if not token:
         return None
-    with get_admin_connection() as conn:
+    with get_platform_connection() as conn:
         row = conn.execute("SELECT user_id, email, name, role, tenant_id, extract(epoch FROM expires_at) "
                            "FROM sessions WHERE token_hash = %s AND expires_at > now()", (token_hash(token),)).fetchone()
     return Session(*row[:5], float(row[5]), token_hash(token)) if row else None

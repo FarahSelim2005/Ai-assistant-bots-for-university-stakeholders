@@ -86,6 +86,10 @@ only applies new files. Every file is also safe to run twice by hand.
 | `009_usage_cost.sql` | `usage.cost_usd`: the cost of each model call as OpenRouter reports it (Groq's free tier and local Ollama: 0), for the console's "Model cost". |
 | `010_signup_and_billing.sql` | The public sign-up and subscriptions: plan prices in EGP, trial days and "public" on `plans` (and a Campus plan), `signups` (only a hash of the email code), `checkouts`, `subscriptions`, `billing_events`, `platform_settings` (require review), and `tenants.email_domain`, `signed_up_at` and the `review` status. Nothing is deleted. |
 | `011_campus.sql` | Every university's own campus map: `tenants.campus` (buildings and places, JSON) and `tenants.campus_image` (the picture), changed by giu_app on its own university only. GIU keeps its built-in map. |
+| `012_sessions.sql` | Logins kept in the database (`sessions`, only a hash of each token) and the one-time login links after a sign-up (`login_tickets`). |
+| `013_custom_domains.sql` | A university's own domain: `verified`, `custom`, `added_at`, `verified_at` on `tenant_domains` (see *A university's own domain*). |
+| `014_plan_rate_limits.sql` | Fair use: `requests_per_minute` and `parallel_requests` per plan (see *Fair use*). |
+| `015_platform_role.sql` | The role `giu_platform` for the console, sign-up, billing and logins instead of the owner connection (see *The platform role* below); `tenant_domains` gets row-level security, so `giu_app` sees and changes only its own university's addresses; narrow functions for the host lookup and the console's numbers. **Stop the old backend before applying it** (see *Deploying migration 015 on the server*). |
 
 To try the migrations on a copy first: in pgAdmin create a database `giu-bots-copy` with
 *Template* `giu-bots` (no other connection to `giu-bots` may be open), then run
@@ -107,6 +111,109 @@ DB_ADMIN_PASSWORD=your-postgres-password
 ```
 
 Without `DB_ADMIN_USER`, migrations and ingest use `DB_USER` too (fine before 003).
+
+**The platform role (after 015).** The console, the public sign-up, billing and logins work
+across universities, so they cannot use `giu_app`. They log in as `giu_platform`
+(`get_platform_connection`), not as the owner of the tables:
+
+- It **may**: make universities (their address, assistants and first admin), suspend,
+  approve or move them to another plan; read and change plans, sign-ups, payment pages,
+  subscriptions, payment events and the "require review" setting; keep logins (`sessions`,
+  `login_tickets`); list users' emails, roles and whether they are active; count assistants.
+- It **may not**: read or change documents (`chunks`), chats (`conversations`, `messages`),
+  ratings (`feedback`) or single usage rows; read assistants' settings or anyone's password
+  hash; delete a university, user, assistant, subscription or sign-up; change a university's
+  address or slug. It is not a superuser, owns no table and has no `BYPASSRLS`.
+- What the console shows from the forbidden tables comes from `SECURITY DEFINER` functions
+  that return numbers only: `platform_university_activity()` (chats, questions, tokens, cost
+  per university), `platform_model_usage()`, `platform_monthly_usage()`. The console login
+  reads platform owners' password hashes through `platform_owner_login(email)` and nobody
+  else's. Only `giu_platform` may call these.
+- `giu_app` sees and changes only its own university's rows of `tenant_domains`: it may add
+  a domain only unverified and as its own, check it, and remove only the domains it added.
+  The host of each request (and Caddy's `/tls-check`) is found with `tenant_of_host(host)`
+  (the id of a verified host, nothing else), and "is this domain already used" with
+  `domain_in_use(host)` (true or false). Only `giu_app` may call these two.
+- The owner connection (`DB_ADMIN_USER`) stays only for migrations, the scripts, and the
+  console's **Delete university** and **Download backup**: they must read or delete a
+  university's chats and documents.
+- Its password is not in the migration. In `backend/.env`:
+
+```
+DB_PLATFORM_USER=giu_platform
+DB_PLATFORM_PASSWORD=choose-another-long-password
+```
+
+Without `DB_PLATFORM_PASSWORD` the console, sign-up, billing and every login stop with an error
+in the backend's log ("DB_PLATFORM_PASSWORD is not set"); there is no fallback to the owner.
+
+**Deploying migration 015 on the server.** In this order (from the project folder on the
+server; `backend/.env` is linked as `.env`). Migrations 013 and 014, if still pending, are
+applied in step 4 too.
+
+1. Get the new code and build it, without starting it yet:
+   ```bash
+   git pull
+   docker compose build backend web
+   ```
+2. Stop the old backend. After 015 the old code can no longer find a university by its
+   address (`giu_app` no longer reads other universities' addresses), so it must not run in
+   between. The chat is down from here until step 6 (a few minutes).
+   ```bash
+   docker compose stop backend
+   ```
+3. Back up the database (`pg_dump`, inside the database container):
+   ```bash
+   docker compose exec -T db sh -c 'pg_dump -U "$POSTGRES_USER" -Fc "$POSTGRES_DB"' > backups/before-015-$(date +%F).backup
+   ls -l backups/            # the file must not be empty
+   ```
+4. Apply the migrations with the new code (a one-off container; the backend stays stopped):
+   ```bash
+   docker compose run --rm backend python -m scripts.migrate
+   ```
+5. Give `giu_platform` a password. `\password` asks for it twice without showing it, so it is
+   not kept in the shell's history:
+   ```bash
+   docker compose exec db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
+   ```
+   ```
+   \password giu_platform
+   \q
+   ```
+   Then add to `backend/.env` (also `SERVER_PUBLIC_IP` from migration 013, if not there yet):
+   ```
+   DB_PLATFORM_USER=giu_platform
+   DB_PLATFORM_PASSWORD=<the password from \password>
+   ```
+6. Start the new code:
+   ```bash
+   docker compose up -d
+   docker compose logs --tail 50 backend      # no "DB_PLATFORM_PASSWORD is not set", no tracebacks
+   ```
+
+**Checking afterwards:**
+
+- **The roles**:
+  `docker compose exec db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT rolname, rolsuper, rolbypassrls FROM pg_roles WHERE rolname LIKE '"'"'giu_%'"'"'"'`
+  shows `giu_app` and `giu_platform`, both `f`, `f`.
+- **Console login** (giu_platform, `platform_owner_login`): open `https://console.<PLATFORM_DOMAIN>`,
+  log in as the platform owner. *Universities* lists every university with its chats,
+  questions and tokens; *Models* and *Usage* show numbers; *Plans & prices* saves a change.
+- **Sign-up** (giu_platform): `https://signup.<PLATFORM_DOMAIN>/signup` shows the plans, and
+  typing an address says whether it is free. Without making a university:
+  `curl -s https://signup.<PLATFORM_DOMAIN>/api/signup/plans` returns the plans and
+  `curl -s https://signup.<PLATFORM_DOMAIN>/api/signup/address/some-free-name` returns
+  `"available": true`. A full test sign-up (a trial) makes a university, opens its admin page
+  with the one-time login link, and appears in the console.
+- **A university's admin login** (giu_app for the user, giu_platform for the session): open
+  `https://<slug>.<PLATFORM_DOMAIN>/admin` (for example AUC), log in as its admin. *Billing*
+  shows its plan; *Website* lists its addresses; its chat opens at `https://<slug>.<PLATFORM_DOMAIN>`
+  (the host lookup through `tenant_of_host`).
+- If anything fails: `docker compose stop backend`, restore the backup from step 3, then go
+  back to the previous code (`git checkout <previous commit>`, `docker compose up -d --build`):
+  ```bash
+  docker compose exec -T db sh -c 'pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean --if-exists' < backups/before-015-<date>.backup
+  ```
 
 **Test database.** The tests that need PostgreSQL (tenant isolation, row-level security) use a
 separate, empty database and never `giu-bots`. Create it once in pgAdmin (right-click
@@ -540,8 +647,9 @@ documents saved on the admin page are kept but not indexed. A plan's `max_assist
 new assistants (deleted ones do not count). Plans (name, price, caps, trial days, offered on
 the sign-up page or not) are changed in the console under **Plans & prices**.
 
-The console's routes (`app/routers/console.py`) work across universities, so they use the
-owner's connection (`DB_ADMIN_USER`, a superuser) and only accept platform owners.
+The console's routes (`app/routers/console.py`) work across universities, so they use
+`giu_platform` (see *The platform role*) and only accept platform owners. Only **Delete
+university** and **Download backup** use the owner's connection (`DB_ADMIN_USER`).
 
 ## Backing up and restoring one university
 
@@ -660,6 +768,10 @@ python -m http.server 8080      # then open http://localhost:8080 and click the 
 
 A university can open its chat on its own address (for example `chat.auc.edu.eg`) without the
 platform owner: **Admin → Website → Your own domain** (`app/domains.py`, `app/routers/domains.py`).
+The routes run as `giu_app` for the admin's own university: row-level security (migration 015)
+lets it see, check and remove only its own university's domains, and add new ones only
+unverified; whether another university uses a domain comes from `domain_in_use()` (true or
+false only).
 
 1. The admin types the domain and adds it. It is saved in `tenant_domains` as **not verified**;
    an unverified domain is never used: it opens no chat (`404`) and gets no certificate.
@@ -1040,6 +1152,7 @@ backend/
     test_billing.py      sign-up, email codes, payments, renewals, grace, pause, cancel, review (needs TEST_DB_NAME)
     test_university_backup.py  export and restore of one university (needs TEST_DB_NAME)
     test_domains.py      own domains: DNS check, certificates and chat only when verified (needs TEST_DB_NAME)
+    test_platform_role.py  giu_platform: refused chats, documents and password hashes; numbers only (needs TEST_DB_NAME)
     test_limits.py       fair-use limits: per university, per visitor (browser id), per address, voice, behind Caddy, at once (needs TEST_DB_NAME)
   migrations/            numbered SQL files (000_base.sql, 001_tenants.sql, ...)
   scripts/

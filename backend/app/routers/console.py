@@ -23,9 +23,11 @@ GET  /console/subscriptions        the signed-up universities' subscriptions and
 POST /console/subscriptions/{id}/simulate-month   {payment: "succeeds" | "fails"}   (test mode)
 POST /console/subscriptions/{id}/extend-trial     {days}
 
-These routes work across universities, so they use the owner's connection (DB_ADMIN_USER, a
-superuser: row-level security does not apply) and are only for platform owners, whose
-accounts are made with python -m scripts.create_user --role platform_owner.
+These routes work across universities, as giu_platform (get_platform_connection, migration
+015): it may make and change universities and read plans, subscriptions and usage totals,
+but never documents, chats or password hashes. Only "Delete university" and "Download
+backup" use the owner's connection (they must reach every table). Only for platform owners,
+whose accounts are made with python -m scripts.create_user --role platform_owner.
 """
 import logging
 import shutil
@@ -40,7 +42,7 @@ from starlette.concurrency import run_in_threadpool
 from app import agents, auth, backup, config, limits, tenants, universities, university_backup
 from app.auth import Session, platform_owner
 from app.billing import service
-from app.db import get_admin_connection
+from app.db import get_admin_connection, get_platform_connection
 from app.routers.admin import MAX_LOGO_CHARS, LoginRequest
 
 router = APIRouter(prefix="/console")
@@ -133,13 +135,13 @@ def logout(authorization: str = Header(default="")):
 @router.get("/plans", dependencies=[Depends(platform_owner)])
 def list_plans():
     """Every plan with its price (EGP a month), caps, trial days and whether the public sign-up offers it."""
-    with get_admin_connection() as conn:
+    with get_platform_connection() as conn:
         return service.plans(conn)
 
 
 @router.get("/templates", dependencies=[Depends(platform_owner)])
 def list_templates():
-    with get_admin_connection() as conn:
+    with get_platform_connection() as conn:
         rows = conn.execute("SELECT key, name, summary, audiences, skills FROM agent_templates ORDER BY position").fetchall()
     return [{"key": k, "name": n, "summary": s, "audiences": a, "skills": [x for x in sk if x != "map"]}
             for k, n, s, a, sk in rows]
@@ -148,8 +150,10 @@ def list_templates():
 @router.get("/universities", dependencies=[Depends(platform_owner)])
 def list_universities():
     """Every university with its plan, addresses, assistants, users, chats and token use."""
-    with get_admin_connection() as conn:
+    with get_platform_connection() as conn:
         service.settle(conn)  # subscription statuses up to date
+        # Chats, questions and tokens come as numbers from platform_university_activity()
+        # (migration 015): giu_platform cannot read conversations, messages or usage rows.
         rows = conn.execute("""
             SELECT t.id, t.slug, t.name, t.short_name, t.status, t.plan, p.name, p.monthly_token_cap, p.max_assistants,
                    t.brand_primary, t.created_at,
@@ -157,18 +161,11 @@ def list_universities():
                    (SELECT count(*) FROM agents a WHERE a.tenant_id = t.id AND a.deleted_at IS NULL),
                    (SELECT coalesce(json_agg(json_build_object('email', u.email, 'role', u.role, 'active', u.active)
                                              ORDER BY u.role, u.email), '[]') FROM users u WHERE u.tenant_id = t.id),
-                   (SELECT count(*) FROM conversations c WHERE c.tenant_id = t.id),
-                   (SELECT coalesce(sum(x.total_tokens), 0) FROM usage x
-                    WHERE x.tenant_id = t.id AND x.created_at >= date_trunc('month', now())),
-                   (SELECT coalesce(sum(x.total_tokens), 0) FROM usage x WHERE x.tenant_id = t.id),
-                   (SELECT count(*) FROM messages m WHERE m.tenant_id = t.id AND m.role = 'user'
-                    AND m.created_at >= now() - interval '30 days'),
-                   (SELECT coalesce(sum(x.total_tokens), 0) FROM usage x
-                    WHERE x.tenant_id = t.id AND x.created_at >= now() - interval '30 days'),
-                   (SELECT coalesce(sum(x.cost_usd), 0) FROM usage x
-                    WHERE x.tenant_id = t.id AND x.created_at >= now() - interval '30 days'),
+                   coalesce(n.conversations, 0), coalesce(n.tokens_month, 0), coalesce(n.tokens_total, 0),
+                   coalesce(n.questions_30d, 0), coalesce(n.tokens_30d, 0), coalesce(n.cost_30d, 0),
                    t.signed_up_at, s.status, p.price_egp
             FROM tenants t JOIN plans p ON p.key = t.plan LEFT JOIN subscriptions s ON s.tenant_id = t.id
+            LEFT JOIN platform_university_activity() n ON n.tenant_id = t.id
             ORDER BY t.created_at, t.slug""").fetchall()
     return [{"id": str(r[0]), "slug": r[1], "name": r[2], "short_name": r[3] or r[2], "status": r[4], "plan": r[5],
              "plan_name": r[6], "monthly_token_cap": r[7], "max_assistants": r[8], "colour": r[9],
@@ -183,10 +180,9 @@ def list_universities():
 def list_models():
     """The platform's models from .env (names only; keys are never shown, only whether they are
     set) and how much each was used in the last 30 days, across all universities."""
-    with get_admin_connection() as conn:
-        rows = conn.execute("SELECT model, kind, count(*), sum(total_tokens), sum(cost_usd) FROM usage "
-                            "WHERE created_at >= now() - interval '30 days' GROUP BY model, kind "
-                            "ORDER BY sum(total_tokens) DESC").fetchall()
+    with get_platform_connection() as conn:
+        rows = conn.execute("SELECT model, kind, calls, tokens, cost FROM platform_model_usage() "
+                            "ORDER BY tokens DESC NULLS LAST").fetchall()
     roles = [("Answers", [config.LABS_MODEL, *config.LABS_BACKUP_MODELS]),
              ("Pictures", [config.VISION_MODEL, *config.VISION_BACKUP_MODELS]),
              ("CV rewrites", [config.CAREER_MODEL, *config.CAREER_BACKUP_MODELS]),
@@ -202,13 +198,11 @@ def list_models():
 @router.get("/usage", dependencies=[Depends(platform_owner)])
 def usage_by_month():
     """Tokens, cost and model calls per university and month (the last 6 months)."""
-    with get_admin_connection() as conn:
+    with get_platform_connection() as conn:
         rows = conn.execute("""
-            SELECT t.name, to_char(date_trunc('month', x.created_at), 'YYYY-MM'), count(*),
-                   sum(x.total_tokens), sum(x.cost_usd)
-            FROM usage x JOIN tenants t ON t.id = x.tenant_id
-            WHERE x.created_at >= date_trunc('month', now()) - interval '5 months'
-            GROUP BY 1, 2 ORDER BY 2 DESC, 4 DESC""").fetchall()
+            SELECT t.name, x.month, x.calls, x.tokens, x.cost
+            FROM platform_monthly_usage() x JOIN tenants t ON t.id = x.tenant_id
+            ORDER BY 2 DESC, 4 DESC NULLS LAST""").fetchall()
     return [{"university": u, "month": month, "calls": n, "tokens": int(t or 0), "cost": float(c or 0)}
             for u, month, n, t, c in rows]
 
@@ -225,7 +219,7 @@ def create_university(body: UniversityIn):
         raise HTTPException(400, f"Admin password: {problem}")
     assistants = [*(a.model_dump() for a in body.assistants),
                   *({"name": key, "template_key": key} for key in dict.fromkeys(body.templates))]
-    with get_admin_connection() as conn:
+    with get_platform_connection() as conn:
         tenant_id, host = universities.create(
             conn, name=body.name, short_name=body.short_name, slug=body.slug, host=body.host, plan=body.plan,
             assistants=assistants, admin_email=body.admin.email, admin_name=body.admin.name,
@@ -247,7 +241,7 @@ def change_university(tenant_id: str, body: UniversityChange, session: Session =
     if not values:
         return {"ok": True}
     try:
-        with get_admin_connection() as conn:
+        with get_platform_connection() as conn:
             changed = conn.execute(f"UPDATE tenants SET {', '.join(f'{k} = %s' for k in values)} WHERE id = %s",
                                    (*values.values(), tenant_id)).rowcount
             if "plan" in values:
@@ -267,7 +261,8 @@ def delete_university(tenant_id: str, body: DeleteIn, session: Session = Depends
     """Delete a university for good: its assistants, documents (files too), chats, ratings,
     users, usage, sign-ups and payments. A full pg_dump backup is made first; without it
     nothing is deleted. The subdomain must be typed again ("confirm"). GIU's documents in
-    data/raw/ (kept in git) are left on disk."""
+    data/raw/ (kept in git) are left on disk. The owner connection: deleting (and exporting)
+    must reach every table, which giu_platform may not."""
     with get_admin_connection() as conn:
         row = conn.execute("SELECT slug, name FROM tenants WHERE id = %s", (tenant_id,)).fetchone()
     if row is None:
@@ -300,7 +295,8 @@ def delete_university(tenant_id: str, body: DeleteIn, session: Session = Depends
 
 @router.get("/universities/{tenant_id}/export")
 def export_university(tenant_id: str, session: Session = Depends(platform_owner)):
-    """The university's export (.zip) to download: restore it with scripts.restore_university."""
+    """The university's export (.zip) to download: restore it with scripts.restore_university.
+    The owner connection: an export holds the university's chats and documents."""
     try:
         with get_admin_connection() as conn:
             data, manifest = university_backup.export_zip(conn, tenant_id)
@@ -324,7 +320,7 @@ def change_plan(key: str, body: PlanIn, session: Session = Depends(platform_owne
         raise HTTPException(400, "Name, price, description, public and the request limits cannot be empty.")
     if not values:
         return {"ok": True}
-    with get_admin_connection() as conn:
+    with get_platform_connection() as conn:
         current = service.plan(conn, key)
         if current is None:
             raise HTTPException(404, "Unknown plan.")
@@ -338,14 +334,14 @@ def change_plan(key: str, body: PlanIn, session: Session = Depends(platform_owne
 
 @router.get("/settings", dependencies=[Depends(platform_owner)])
 def get_settings():
-    with get_admin_connection() as conn:
+    with get_platform_connection() as conn:
         return {"require_review": service.require_review(conn), "payment_provider": config.PAYMENT_PROVIDER}
 
 
 @router.put("/settings")
 def change_settings(body: SettingsIn, session: Session = Depends(platform_owner)):
     """"Require review before going live": new sign-ups wait (status review) until approved here."""
-    with get_admin_connection() as conn:
+    with get_platform_connection() as conn:
         conn.execute("UPDATE platform_settings SET value = %s WHERE key = 'require_review'",
                      ("true" if body.require_review else "false",))
     log.info("Console: %s set require_review = %s", session.email, body.require_review)

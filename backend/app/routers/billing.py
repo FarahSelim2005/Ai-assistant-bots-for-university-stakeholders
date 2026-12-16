@@ -23,7 +23,7 @@ from starlette.concurrency import run_in_threadpool
 from app import tenants
 from app.auth import tenant_admin
 from app.billing import providers, service
-from app.db import get_admin_connection
+from app.db import get_platform_connection
 
 router = APIRouter()
 log = logging.getLogger("uvicorn.error")
@@ -70,7 +70,7 @@ def simulated_payment(checkout: str, body: SimulatedOutcome):
 
 @router.get("/admin/billing", dependencies=[Depends(tenant_admin)])
 def billing():
-    with get_admin_connection() as conn:
+    with get_platform_connection() as conn:
         subscription = service.subscription(conn, tenants.current_id())
         plans = [p for p in service.plans(conn, public_only=True) if not p["trial_days"]]
     return {"subscription": subscription, "plans": plans}
