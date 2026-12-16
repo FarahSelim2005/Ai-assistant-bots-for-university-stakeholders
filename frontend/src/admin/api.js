@@ -9,7 +9,8 @@ const API_URL = import.meta.env.VITE_API_URL || CHAT_API_URL;
 // Thrown when the backend answers 401: the page then shows the login form again.
 export class UnauthorizedError extends Error {}
 
-export async function request(path, { method = "GET", token, body } = {}) {
+// `blob`: the answer is a file (a Blob), not JSON.
+export async function request(path, { method = "GET", token, body, blob = false } = {}) {
   let response;
   try {
     response = await fetch(`${API_URL}${path}`, {
@@ -24,6 +25,7 @@ export async function request(path, { method = "GET", token, body } = {}) {
     throw new Error("The server could not be reached. Is the backend running?");
   }
   if (response.status === 401 && !path.endsWith("/login")) throw new UnauthorizedError("Please log in again.");
+  if (blob && response.ok) return response.blob();
   const data = await response.json().catch(() => ({})); // DELETE may send no body
   if (!response.ok) {
     // FastAPI sends a string for our own errors and a list for validation errors.

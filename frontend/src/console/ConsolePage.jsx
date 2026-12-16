@@ -170,6 +170,26 @@ function Universities({ data, call, reload, notice, setNotice, setError, onNew }
     }
   }
 
+  // The university's own export (rows and documents), for scripts.restore_university
+  async function downloadBackup(university) {
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const file = await call(`/console/universities/${university.id}/export`, { blob: true });
+      const link = document.createElement("a");
+      link.href = URL.createObjectURL(file);
+      link.download = `${university.slug}-${new Date().toISOString().slice(0, 10)}.zip`;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+      setNotice(`${university.name}'s backup is downloaded. Restore it with: python -m scripts.restore_university ${link.download}`);
+    } catch (err) {
+      setError(`Could not make the backup of ${university.name}: ${err.message}`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   // Delete for good, after typing its subdomain; the backend makes a full backup first
   async function remove(event) {
     event.preventDefault();
@@ -179,7 +199,8 @@ function Universities({ data, call, reload, notice, setNotice, setError, onNew }
     try {
       setDeleteError("");
       const result = await call(`/console/universities/${deleting.id}`, { method: "DELETE", body: { confirm: typed } });
-      setNotice(`${deleting.name} is deleted with all its data. A backup was saved first: ${result.backup}`);
+      setNotice(`${deleting.name} is deleted with all its data. Saved first: a full backup (${result.backup}) and `
+                + `${deleting.name} alone (${result.export}), to restore with python -m scripts.restore_university.`);
       setDeleting(null);
       setTyped("");
       await reload();
@@ -213,7 +234,8 @@ function Universities({ data, call, reload, notice, setNotice, setError, onNew }
         <form className="panel danger-zone" onSubmit={remove}>
           <h4>Delete {deleting.name} for good?</h4>
           <p className="note">This removes its assistants, documents, chats, ratings, users, usage, sign-up and payments. It cannot be
-            undone from here: a full database backup is saved to <code>db-backups</code> first, and nothing is deleted if the backup fails.
+            undone from here: a full database backup and this university's own export (restore it alone with
+            <code>scripts.restore_university</code>) are saved to <code>db-backups</code> first, and nothing is deleted if either fails.
             {deleting.slug === "giu" && <b> This is GIU: its chatbot stops working for everyone.</b>}</p>
           <label className="field"><span>Type <code>{deleting.slug}</code> to confirm</span>
             <input className="finput" value={typed} onChange={(e) => setTyped(e.target.value)} autoFocus aria-label="Type the subdomain to confirm" /></label>
@@ -260,6 +282,8 @@ function Universities({ data, call, reload, notice, setNotice, setError, onNew }
                     {u.status === "active" && <button type="button" className="ghost" disabled={busy} onClick={() => change(u, { status: "suspended" }, `${u.name} is suspended.`)}>Suspend</button>}
                     {u.status === "suspended" && <button type="button" className="ghost" disabled={busy} onClick={() => change(u, { status: "active" }, `${u.name} is active again.`)}>Reactivate</button>}
                     {u.status === "review" && <button type="button" disabled={busy} onClick={() => change(u, { status: "active" }, `${u.name} is approved and live.`)}>Approve</button>}
+                    {" "}<button type="button" className="ghost" disabled={busy} onClick={() => downloadBackup(u)}
+                                 title="Its rows and documents in one file, to restore only this university">Download backup</button>
                     {" "}<button type="button" className="danger" disabled={busy} onClick={() => { setDeleting(u); setTyped(""); setDeleteError(""); setNotice(""); window.scrollTo(0, 0); }}>Delete</button>
                   </td>
                 </tr>

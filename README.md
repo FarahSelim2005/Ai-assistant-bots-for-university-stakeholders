@@ -523,9 +523,11 @@ maximum), users, chats and tokens used this month (against the plan's cap) and i
 - **Plan**: change it in the table.
 - **Delete** (any university, also GIU): removes it for good with its assistants, documents (the files in
   `data/tenants/<slug>/` too; GIU's `data/raw/` stays, it is in git), chats, ratings, users, usage, sign-up and
-  payments. You type its subdomain to confirm, and the backend first saves a full `pg_dump` backup to
-  `BACKUP_DIR` (default `D:/Download/db-backups/`); if the backup fails, nothing is deleted. Restore one with
-  `pg_restore`. Its address, email domain and admin email can then be used again.
+  payments. You type its subdomain to confirm, and the backend first saves a full `pg_dump` backup and
+  the university's own export (see *Backing up and restoring one university*) to `BACKUP_DIR` (default
+  `D:/Download/db-backups/`); if either fails, nothing is deleted. Its address, email domain and admin email
+  can then be used again.
+- **Download backup**: the university's own export (`<slug>-<date>.zip`), to restore only that university.
 - **Require review before going live**: when on, a university that signs up waits
   ("waiting for review", its pages answer "being set up") until you press **Approve**.
 - **Subscriptions** and **Plans & prices**: see *Sign-up and subscriptions*.
@@ -540,6 +542,37 @@ the sign-up page or not) are changed in the console under **Plans & prices**.
 
 The console's routes (`app/routers/console.py`) work across universities, so they use the
 owner's connection (`DB_ADMIN_USER`, a superuser) and only accept platform owners.
+
+## Backing up and restoring one university
+
+Restoring a `pg_dump` backup puts back every university as it was. To put back just one,
+export it and restore that file (`app/university_backup.py`). Run from `backend/`; the scripts
+connect as `DB_ADMIN_USER`:
+
+```bash
+python -m scripts.export_university auc                    # -> auc-20261216-101500.zip here
+python -m scripts.export_university auc --out D:/Download/db-backups
+python -m scripts.restore_university auc-20261216-101500.zip   # asks you to type "auc" first; --yes skips it
+```
+
+- **What is in the file**: `manifest.json` (the university, the date, the tables, the file names),
+  `tables/<table>.json` with only that university's rows of each table, and `files/` with its
+  uploaded documents (`data/tenants/<slug>/`; GIU's `data/raw/`). The tables are the ones
+  "Delete university" removes, plus the `tenants` row itself: its addresses, assistants,
+  users, subscription, sign-up and its payment page, billing events, usage, document chunks,
+  chats, messages and ratings. Logins (`sessions`) are not saved: users log in again.
+- **Restore**: the whole file is checked first (every row must belong to the university in the
+  manifest; no file may leave its folder). Then, in **one transaction** with the database's
+  tenant setting fixed to that university, its current rows are deleted with the same code as
+  "Delete university", the saved rows are inserted parents first (`tenants`, `tenant_domains`,
+  `agents`, `users`, ... `messages`, `feedback`), the id counters move on past the restored ids,
+  and its documents folder is replaced. If anything fails, the transaction is rolled back and
+  the folder put back: **nothing changes**. Other universities' rows are never touched.
+- **Before restoring**, the script saves the university as it is now to `BACKUP_DIR`, so a
+  restore can itself be undone. A deleted university can be restored too (if its address is
+  still free). **Restart the backend** afterwards: it keeps universities and assistants in memory.
+- **Where exports come from**: the script, the console's **Download backup** button, and the
+  console's **Delete** (it saves one to `BACKUP_DIR` next to the full backup).
 
 ## Sign-up and subscriptions
 
@@ -904,7 +937,8 @@ backend/
     tenants.py           which university (tenant) a request is for
     auth.py              logins: users, passwords, sessions, roles
     usage.py             tokens per model call, the monthly cap, the paused-subscription check
-    universities.py      making a university (console wizard and sign-up)
+    universities.py      making a university (console wizard and sign-up) and deleting one
+    university_backup.py export and restore of one university (rows and documents, one zip file)
     mail.py              email with smtplib (or the backend's log without SMTP_HOST)
     billing/             providers.py (payment provider interface, the simulated provider), service.py (subscriptions)
     schemas.py           request/response models
@@ -924,10 +958,13 @@ backend/
     test_agents.py       configured assistants and their cache
     test_skills.py       skills, prompts built from parts, chat routing by skill
     test_billing.py      sign-up, email codes, payments, renewals, grace, pause, cancel, review (needs TEST_DB_NAME)
+    test_university_backup.py  export and restore of one university (needs TEST_DB_NAME)
   migrations/            numbered SQL files (000_base.sql, 001_tenants.sql, ...)
   scripts/
     migrate.py           apply the pending migrations
     create_user.py       make a login (or set a new password)
+    export_university.py export one university to a zip file
+    restore_university.py  restore one university from its export
     move_agent_folders.py  rename agent-key document folders to agent ids (once, after 004)
     ingest.py            load documents into the chunks table
     evaluate.py          accuracy and response time on test questions

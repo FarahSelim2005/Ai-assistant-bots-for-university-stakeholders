@@ -11,7 +11,10 @@ GET  /console/usage                tokens, cost and questions per university and
 POST /console/universities         "Add by hand" (the wizard): name, subdomain, look, assistants (their own,
                                    or ready-made ones), first admin
 PUT  /console/universities/{id}    {status?: "active" | "suspended", plan?}   ("active" also approves a sign-up)
-DELETE /console/universities/{id} {confirm: "<subdomain>"}: delete it for good (a pg_dump backup first)
+DELETE /console/universities/{id} {confirm: "<subdomain>"}: delete it for good (a pg_dump backup and the
+                                  university's own export first, both in BACKUP_DIR)
+GET  /console/universities/{id}/export   the university's export (.zip): its rows and documents, for
+                                  scripts.restore_university
 PUT  /console/plans/{key}          {name?, price_egp?, monthly_token_cap?, max_assistants?, trial_days?, public?, description?}
 GET  /console/settings             {require_review, payment_provider}
 PUT  /console/settings             {require_review}: new sign-ups wait for approval
@@ -29,11 +32,11 @@ import time
 from typing import Literal
 
 import psycopg
-from fastapi import APIRouter, Depends, Header, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException, Response
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
-from app import agents, auth, backup, config, tenants, universities
+from app import agents, auth, backup, config, tenants, universities, university_backup
 from app.auth import Session, platform_owner
 from app.billing import service
 from app.db import get_admin_connection
@@ -272,6 +275,12 @@ def delete_university(tenant_id: str, body: DeleteIn, session: Session = Depends
         saved = backup.backup(f"deleting-{slug}")
     except backup.BackupFailed as error:
         raise HTTPException(500, str(error))
+    try:  # also the university alone, so it can be restored without restoring the whole database
+        with get_admin_connection() as conn:
+            exported = university_backup.save_export(conn, tenant_id, config.BACKUP_DIR)
+    except (OSError, psycopg.Error, LookupError) as error:
+        log.error("Console: export of %s failed: %s", slug, error)
+        raise HTTPException(500, "The university's export failed, so nothing was deleted.")
     with get_admin_connection() as conn:
         removed = universities.delete(conn, tenant_id)
     folder = tenants.data_dir(tenants.Tenant(tenant_id, slug, name))
@@ -280,8 +289,23 @@ def delete_university(tenant_id: str, body: DeleteIn, session: Session = Depends
     tenants._by_host.clear()
     agents._cache.pop(tenant_id, None)
     auth.log_out_university(tenant_id)  # its users are logged out
-    log.warning("Console: %s DELETED university %s (%s); backup %s; rows %s", session.email, name, slug, saved.name, removed)
-    return {"ok": True, "backup": str(saved), "removed": removed}
+    log.warning("Console: %s DELETED university %s (%s); backup %s; export %s; rows %s",
+                session.email, name, slug, saved.name, exported.name, removed)
+    return {"ok": True, "backup": str(saved), "export": str(exported), "removed": removed}
+
+
+@router.get("/universities/{tenant_id}/export")
+def export_university(tenant_id: str, session: Session = Depends(platform_owner)):
+    """The university's export (.zip) to download: restore it with scripts.restore_university."""
+    try:
+        with get_admin_connection() as conn:
+            data, manifest = university_backup.export_zip(conn, tenant_id)
+    except (LookupError, psycopg.errors.InvalidTextRepresentation):
+        raise HTTPException(404, "University not found.")
+    log.info("Console: %s downloaded the export of %s", session.email, manifest["slug"])
+    return Response(data, media_type="application/zip", headers={
+        "Content-Disposition": f'attachment; filename="{university_backup.file_name(manifest["slug"])}"',
+        "Cache-Control": "no-store"})
 
 
 # ---------------------------------------------------------------- plans, sign-ups and subscriptions

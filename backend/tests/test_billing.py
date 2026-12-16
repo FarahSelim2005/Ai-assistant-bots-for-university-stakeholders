@@ -10,12 +10,13 @@ Run from the backend folder:
 import hashlib
 import hmac
 import re
+import shutil
 import tempfile
 import uuid
 from pathlib import Path
 from unittest import mock
 
-from app import auth, backup, config, usage
+from app import auth, backup, config, db, university_backup, usage
 from app.billing import providers, service
 from app.routers import billing, console, signup
 from tests.test_tenants import SharedConnection, TestDatabaseCase, client_for
@@ -270,14 +271,26 @@ class SignupAndBilling(TestDatabaseCase):
         self.assertTrue(all(counts().values()))
         others = self.rows("SELECT count(*) FROM agents WHERE tenant_id <> %s", (tenant_id,))[0][0]
         path = f"/console/universities/{tenant_id}"
+        download = self.web.get(f"{path}/export")  # the console's "Download backup"
+        self.assertEqual((download.status_code, download.headers["content-type"]), (200, "application/zip"))
+        self.assertEqual(university_backup.read_export(download.content)[0]["slug"], self.slug)
+        self.assertEqual(self.web.get(f"/console/universities/{uuid.uuid4()}/export").status_code, 404)
         self.assertIn("Type", self.web.request("DELETE", path, json={"confirm": "wrong"}).json()["detail"])
         with mock.patch.object(backup, "backup", side_effect=backup.BackupFailed("The backup failed, so nothing was deleted.")):
             self.assertEqual(self.web.request("DELETE", path, json={"confirm": self.slug}).status_code, 500)
         self.assertTrue(all(counts().values()))  # no backup, nothing deleted
-        with mock.patch.object(backup, "backup", return_value=Path("giu-bots-before-deleting.backup")) as made,              mock.patch.object(config, "TENANTS_DATA_DIR", files):
+        saved = Path(tempfile.mkdtemp())  # never the real db-backups folder
+        self.addCleanup(shutil.rmtree, saved, True)
+        self.addCleanup(shutil.rmtree, files, True)
+        before = {t: self.rows(f"SELECT count(*) FROM {t} WHERE tenant_id = %s", (tenant_id,))[0][0]
+                  for t in ("agents", "users", "conversations", "messages", "usage", "subscriptions", "billing_events", "signups")}
+        with mock.patch.object(backup, "backup", return_value=Path("giu-bots-before-deleting.backup")) as made, \
+             mock.patch.object(config, "TENANTS_DATA_DIR", files), mock.patch.object(config, "BACKUP_DIR", saved):
             deleted = self.web.request("DELETE", path, json={"confirm": self.slug.upper()})
         self.assertEqual(deleted.status_code, 200, deleted.text)
         made.assert_called_once()
+        export = Path(deleted.json()["export"])  # the university alone, next to the full backup
+        self.assertEqual((export.parent, export.suffix), (saved, ".zip"))
         self.assertEqual(set(counts().values()), {0})
         self.assertEqual(self.rows("SELECT count(*) FROM tenants WHERE id = %s", (tenant_id,))[0][0], 0)
         self.assertFalse((files / self.slug).exists())  # its documents too
@@ -286,7 +299,13 @@ class SignupAndBilling(TestDatabaseCase):
         self.assertEqual(admin.get("/admin/billing").status_code, 404)  # its address is gone
         # Its address, email domain and admin email are free again
         self.assertTrue(self.web.get(f"/signup/address/{self.slug}").json()["available"])
-        self.start("free")
+        # The saved export brings it back as it was, with its documents
+        with mock.patch.object(config, "TENANTS_DATA_DIR", files):
+            university_backup.restore(self.conn, export)
+        db.set_tenant(self.conn, None)
+        self.assertEqual({t: self.rows(f"SELECT count(*) FROM {t} WHERE tenant_id = %s", (tenant_id,))[0][0] for t in before}, before)
+        self.assertEqual((files / self.slug / "ask_admissions" / "fees.md").read_text(encoding="utf-8"), "Fees")
+        self.assertEqual(self.rows("SELECT count(*) FROM agents WHERE tenant_id <> %s", (tenant_id,))[0][0], others)
 
 
 if __name__ == "__main__":
